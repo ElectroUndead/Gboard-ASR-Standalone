@@ -38,6 +38,7 @@ public final class VoiceSettingsActivity extends Activity {
     private TextView modelStatusView;
     private ProgressBar downloadProgress;
     private Button downloadBtn;
+    private Button delBtn;
     private final AtomicBoolean downloadCancelled = new AtomicBoolean(false);
     private volatile boolean isDownloading = false;
 
@@ -150,7 +151,7 @@ public final class VoiceSettingsActivity extends Activity {
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         downloadBtn = makeButton("Скачать модель", "#1A73E8");
         downloadBtn.setOnClickListener(v -> onDownloadClicked());
-        Button delBtn = makeButton("Удалить", "#3C4043");
+        delBtn = makeButton("Удалить", "#3C4043");
         delBtn.setOnClickListener(v -> {
             VoiceModelManager.deleteAllModels(this);
             refreshModelStatus();
@@ -234,9 +235,19 @@ public final class VoiceSettingsActivity extends Activity {
             downloadCancelled.set(true);
             return;
         }
+        if (VoiceModelManager.resolveActiveModelFile(this) != null) {
+            refreshModelStatus();
+            return;
+        }
         isDownloading = true;
         downloadCancelled.set(false);
+        downloadBtn.setEnabled(true);
+        downloadBtn.setAlpha(1.0f);
         downloadBtn.setText("Отменить");
+        if (delBtn != null) {
+            delBtn.setEnabled(false);
+            delBtn.setAlpha(0.45f);
+        }
         downloadProgress.setVisibility(View.VISIBLE);
         downloadProgress.setIndeterminate(true);
         String variant = VoiceSettings.getModelVariant(this);
@@ -267,16 +278,46 @@ public final class VoiceSettingsActivity extends Activity {
 
     private void refreshModelStatus() {
         if (modelStatusView == null) return;
+        if (isDownloading) {
+            if (downloadBtn != null) {
+                downloadBtn.setEnabled(true);
+                downloadBtn.setAlpha(1.0f);
+                downloadBtn.setText("Отменить");
+            }
+            if (delBtn != null) {
+                delBtn.setEnabled(false);
+                delBtn.setAlpha(0.45f);
+            }
+            return;
+        }
         File active = VoiceModelManager.resolveActiveModelFile(this);
         if (active != null) {
             float mb = active.length() / (1024f * 1024f);
             modelStatusView.setText(String.format("Установлена: %s (%.0f МБ)\n%s",
                     active.getName(), mb, active.getParent()));
             modelStatusView.setTextColor(Color.parseColor("#81C995"));
+            if (downloadBtn != null) {
+                downloadBtn.setEnabled(false);
+                downloadBtn.setAlpha(0.55f);
+                downloadBtn.setText("Модель скачана");
+            }
+            if (delBtn != null) {
+                delBtn.setEnabled(true);
+                delBtn.setAlpha(1.0f);
+            }
         } else {
             String dir = VoiceModelManager.resolveTargetDir(this).getAbsolutePath();
             modelStatusView.setText("Не скачана. Папка назначения: " + dir);
             modelStatusView.setTextColor(Color.parseColor("#F28B82"));
+            if (downloadBtn != null) {
+                downloadBtn.setEnabled(true);
+                downloadBtn.setAlpha(1.0f);
+                downloadBtn.setText("Скачать модель");
+            }
+            if (delBtn != null) {
+                delBtn.setEnabled(false);
+                delBtn.setAlpha(0.45f);
+            }
         }
     }
 
