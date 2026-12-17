@@ -2,8 +2,18 @@
 
 Чистый, лёгкий независимый Morphe-источник для Gboard (`arm64-v8a`), рассчитанный на установку поверх официального [vortexnode/GboardSamsung](https://github.com/vortexnode/GboardSamsung) (проверено на `v4.25.1` + `Gboard 18.8.3.1022711984-release-arm64-v8a`).
 
+## Подключение источника в Morphe Manager
+
+Добавьте URL манифеста источника патчей:
+
+```text
+https://raw.githubusercontent.com/ElectroUndead/gboard-voice-patches/main/patches-bundle.json
+```
+
+Или скачайте готовый `.mpp` / собранный APK в разделе [Releases](https://github.com/ElectroUndead/gboard-voice-patches/releases).
+
 ## Что внутри
-- **Офлайн-распознавание `GigaAM-Dev`** (`alesha-pro/GigaAM-Dev-GGUF`) на базе нативного `transcribe.cpp` (`arm64-v8a`, всего ~6 МБ stripped `.so`, сам `.mpp` — ~3.2 МБ).
+- **Офлайн-распознавание `GigaAM-Dev`** (`alesha-pro/GigaAM-Dev-GGUF`) на базе нативного `transcribe.cpp` (`arm64-v8a`, ~6 МБ stripped `.so`, сам `.mpp` — ~3.2 МБ).
 - **Скачивание модели из настроек** с HuggingFace: `GigaAM-Dev-Q8_0.gguf` (255 МБ) или `GigaAM-Dev-10K-Q8_0.gguf` (255 МБ).
 - **Общая папка моделей `/sdcard/GigaAM/`** (с фолбэком в приватную папку приложения).
 - **Облачные провайдеры диктовки по API-ключу**:
@@ -26,6 +36,6 @@
 .\scripts\build-apk.ps1
 ```
 
-## Автор
-- **ElectroUndead** — [Boosty](https://boosty.to/electroundead)
-- Апстрим Samsung-патчей: [vortexnode/GboardSamsung](https://github.com/vortexnode/GboardSamsung)
+## Автор и благодарности
+- **ElectroUndead** — голосовой движок `GigaAM-Dev`, облачные провайдеры (ElevenLabs / Deepgram / Groq), управление с пробела и сборка независимого источника — [Boosty](https://boosty.to/electroundead)
+- **vortexnode** — апстрим-патчи интерфейса и функций Samsung для Gboard: [vortexnode/GboardSamsung](https://github.com/vortexnode/GboardSamsung)
