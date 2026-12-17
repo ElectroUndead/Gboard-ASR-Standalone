@@ -1,0 +1,31 @@
+# Gboard GigaAM-Dev & Cloud Voice (Morphe Patches)
+
+Чистый, лёгкий независимый Morphe-источник для Gboard (`arm64-v8a`), рассчитанный на установку поверх официального [vortexnode/GboardSamsung](https://github.com/vortexnode/GboardSamsung) (проверено на `v4.25.1` + `Gboard 18.8.3.1022711984-release-arm64-v8a`).
+
+## Что внутри
+- **Офлайн-распознавание `GigaAM-Dev`** (`alesha-pro/GigaAM-Dev-GGUF`) на базе нативного `transcribe.cpp` (`arm64-v8a`, всего ~6 МБ stripped `.so`, сам `.mpp` — ~3.2 МБ).
+- **Скачивание модели из настроек** с HuggingFace: `GigaAM-Dev-Q8_0.gguf` (255 МБ) или `GigaAM-Dev-10K-Q8_0.gguf` (255 МБ).
+- **Общая папка моделей `/sdcard/GigaAM/`** (с фолбэком в приватную папку приложения).
+- **Облачные провайдеры диктовки по API-ключу**:
+  - **ElevenLabs** (`scribe_v2`)
+  - **Deepgram** (`nova-3`)
+  - **Groq** (`whisper-large-v3-turbo`)
+- **Голос по правой части пробела** (режим удержания или переключения) + опция скрытия микрофона в шапке клавиатуры.
+- **Резервная копия настроек и ключей в JSON** (экспорт/импорт).
+
+## Что вырезано для лёгкости и стабильности
+Нет `sherpa-onnx`, старых FUTO GGUF-библиотек, зависимостей от FUTO/Whisperian, легаси-кода Android 9, фиксов стрелок Word/WPS, Rambler и iOS Emoji.
+
+## Сборка
+
+```powershell
+# 1. Собрать только .mpp
+.\gradlew.bat :patches:buildAndroid
+
+# 2. Собрать готовый APK поверх vortexnode/GboardSamsung
+.\scripts\build-apk.ps1
+```
+
+## Автор
+- **ElectroUndead** — [Boosty](https://boosty.to/electroundead)
+- Апстрим Samsung-патчей: [vortexnode/GboardSamsung](https://github.com/vortexnode/GboardSamsung)
