@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-18T00:42:00",
-  "description": "## v1.0.1 (2026-12-18)\n\n- **Voice Settings UI:** Lock the model download button («Модель скачана») when the selected `GigaAM-Dev` model is already installed, disable «Удалить» when no model is installed or while downloading, and prevent accidental re-downloads.",
-  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.0.1/gboard-voice-patches-1.0.1.mpp",
+  "created_at": "2026-12-18T00:45:00",
+  "description": "## v1.0.2 (2026-12-18)\n\n- **Russian UX Copy:** Improved settings labels and added clear explanations for the shared `/sdcard/GigaAM/` model folder and spacebar hold-to-dictate mode.",
+  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.0.2/gboard-voice-patches-1.0.2.mpp",
   "signature_download_url": "",
-  "version": "1.0.1"
+  "version": "1.0.2"
 }

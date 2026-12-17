@@ -128,7 +128,7 @@ public final class VoiceSettingsActivity extends Activity {
         });
         modelCard.addView(vrg);
 
-        Switch sharedSw = makeSwitch("Общая папка /sdcard/GigaAM/", VoiceSettings.isUseSharedFolder(this));
+        Switch sharedSw = makeSwitch("Хранить модель в общей папке (/sdcard/GigaAM)", VoiceSettings.isUseSharedFolder(this));
         sharedSw.setOnCheckedChangeListener((b, checked) -> {
             VoiceSettings.setUseSharedFolder(this, checked);
             if (checked && !VoiceModelManager.hasAllFilesAccess()) {
@@ -137,6 +137,7 @@ public final class VoiceSettingsActivity extends Activity {
             refreshModelStatus();
         });
         modelCard.addView(sharedSw);
+        modelCard.addView(makeCaption("Файл не пропадёт при переустановке Gboard и доступен другим приложениям"));
 
         modelStatusView = makeCaption("");
         modelStatusView.setPadding(0, dp(6), 0, dp(6));
@@ -188,15 +189,16 @@ public final class VoiceSettingsActivity extends Activity {
 
         // 4. Spacebar card
         LinearLayout spaceCard = makeCard();
-        spaceCard.addView(makeSectionTitle("Пробел и кнопки"));
-        Switch swSpace = makeSwitch("Голос по правой части пробела", VoiceSettings.isSpacebarVoiceEnabled(this));
+        spaceCard.addView(makeSectionTitle("Управление с клавиатуры"));
+        Switch swSpace = makeSwitch("Голосовой ввод по правой части пробела", VoiceSettings.isSpacebarVoiceEnabled(this));
         swSpace.setOnCheckedChangeListener((b, c) -> VoiceSettings.setSpacebarVoiceEnabled(this, c));
-        Switch swHold = makeSwitch("Режим удержания (отпустил — вставил)", VoiceSettings.isSpacebarHoldMode(this));
+        Switch swHold = makeSwitch("Запись по удержанию пробела", VoiceSettings.isSpacebarHoldMode(this));
         swHold.setOnCheckedChangeListener((b, c) -> VoiceSettings.setSpacebarHoldMode(this, c));
         Switch swMic = makeSwitch("Скрыть микрофон в шапке клавиатуры", VoiceSettings.isHideHeaderMic(this));
         swMic.setOnCheckedChangeListener((b, c) -> VoiceSettings.setHideHeaderMic(this, c));
         spaceCard.addView(swSpace);
         spaceCard.addView(swHold);
+        spaceCard.addView(makeCaption("Зажмите правую часть пробела, пока говорите. Если выключено — нажатие включает и останавливает запись."));
         spaceCard.addView(swMic);
         root.addView(spaceCard);
 
