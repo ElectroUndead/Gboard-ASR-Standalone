@@ -42,6 +42,7 @@ val gboardVoiceInputPatch = resourcePatch(
         voiceSignatureBypassPatch,
         voiceDictationHookPatch,
         voiceSpacebarHookPatch,
+        liquidGlassKeyEffectsCompatPatch,
         voiceManifestPatch,
         voiceNativeLibsPatch,
         voiceSettingsEntryPatch,
