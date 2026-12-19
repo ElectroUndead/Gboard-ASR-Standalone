@@ -34,6 +34,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class VoiceSettingsActivity extends Activity {
     private static final int REQ_EXPORT_JSON = 201;
     private static final int REQ_IMPORT_JSON = 202;
+    private static final int REQ_IMPORT_YDIC = 203;
+    private TextView dictStatusView;
 
     private TextView modelStatusView;
     private ProgressBar downloadProgress;
@@ -53,6 +55,7 @@ public final class VoiceSettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshModelStatus();
+        refreshDictStatus();
     }
 
     private void buildUi() {
@@ -202,6 +205,44 @@ public final class VoiceSettingsActivity extends Activity {
         spaceCard.addView(swMic);
         root.addView(spaceCard);
 
+        // 4b. External offline dictionary (YDIC) card
+        LinearLayout dictCard = makeCard();
+        dictCard.addView(makeSectionTitle("Внешний офлайн-словарь (YDIC)"));
+        Switch swDict = makeSwitch(
+                "Показывать подсказки из внешнего словаря",
+                dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.isEnabled(this));
+        swDict.setOnCheckedChangeListener((b, c) -> {
+            dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.setEnabled(this, c);
+            refreshDictStatus();
+        });
+        dictCard.addView(swDict);
+        dictCard.addView(makeCaption("Подсказки префиксов и следующего слова (биграммы/триграммы) из файла .ydic поверх полосы кандидатов Gboard."));
+        dictStatusView = makeCaption("");
+        dictStatusView.setPadding(0, dp(6), 0, dp(8));
+        dictCard.addView(dictStatusView);
+        LinearLayout dRow = new LinearLayout(this);
+        dRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button pickDictBtn = makeButton("Выбрать .ydic файл", "#1A73E8");
+        pickDictBtn.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_IMPORT_YDIC);
+        });
+        Button delDictBtn = makeButton("Удалить", "#5F6368");
+        delDictBtn.setOnClickListener(v -> {
+            File priv = dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.getPrivateDictFile(this);
+            if (priv.exists()) priv.delete();
+            dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.setCustomFilePath(this, null);
+            refreshDictStatus();
+            Toast.makeText(this, "Локальная копия словаря удалена", Toast.LENGTH_SHORT).show();
+        });
+        dRow.addView(pickDictBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        dRow.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+        dRow.addView(delDictBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        dictCard.addView(dRow);
+        root.addView(dictCard);
+
         // 5. Backup card
         LinearLayout backupCard = makeCard();
         backupCard.addView(makeSectionTitle("Резервная копия (JSON)"));
@@ -230,6 +271,7 @@ public final class VoiceSettingsActivity extends Activity {
 
         setContentView(scroll);
         refreshModelStatus();
+        refreshDictStatus();
     }
 
     private void onDownloadClicked() {
@@ -357,9 +399,35 @@ public final class VoiceSettingsActivity extends Activity {
                 VoiceSettingsBackup.importJson(this, new String(bos.toByteArray(), StandardCharsets.UTF_8));
                 Toast.makeText(this, "Настройки импортированы", Toast.LENGTH_SHORT).show();
                 recreate();
+            } else if (requestCode == REQ_IMPORT_YDIC) {
+                File target = dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.getPrivateDictFile(this);
+                File parent = target.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
+                try (InputStream is = getContentResolver().openInputStream(uri);
+                     java.io.FileOutputStream fos = new java.io.FileOutputStream(target)) {
+                    byte[] buf = new byte[32768];
+                    int r;
+                    while ((r = is.read(buf)) > 0) fos.write(buf, 0, r);
+                }
+                dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.setCustomFilePath(this, target.getAbsolutePath());
+                refreshDictStatus();
+                Toast.makeText(this, "Словарь загружен (" + (target.length() / (1024 * 1024)) + " МБ)", Toast.LENGTH_SHORT).show();
             }
         } catch (Throwable t) {
             Toast.makeText(this, "Ошибка: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void refreshDictStatus() {
+        if (dictStatusView == null) return;
+        File active = dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.resolveActiveDictFile(this);
+        if (active != null && active.isFile()) {
+            dictStatusView.setText(String.format("Файл: %s (%.1f МБ)",
+                    active.getName(), active.length() / (1024f * 1024f)));
+            dictStatusView.setTextColor(Color.parseColor("#81C995"));
+        } else {
+            dictStatusView.setText("Файл .ydic не найден (выберите файл или положите yandex_max_ru.ydic в /sdcard/Download/)");
+            dictStatusView.setTextColor(Color.parseColor("#F28B82"));
         }
     }
 

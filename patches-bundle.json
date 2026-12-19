@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-18T00:45:00",
-  "description": "## v1.0.2 (2026-12-18)\n\n- **Russian UX Copy:** Improved settings labels and added clear explanations for the shared `/sdcard/GigaAM/` model folder and spacebar hold-to-dictate mode.",
-  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.0.2/gboard-voice-patches-1.0.2.mpp",
+  "created_at": "2026-12-19T05:29:23",
+  "description": "## v1.1.0 (2026-12-19)\n\n- **External Offline Dictionary (YDIC):** Added YDIC offline dictionary & next-word (bigram/trigram) suggestion overlay over Gboard's candidate strip, with settings toggle and `.ydic` file picker in Voice Settings.\n- **Liquid Glass + Keys Cafe Compatibility:** Keys Cafe key effects now work simultaneously alongside Liquid Glass without disabling each other or breaking the glass shader.",
+  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.1.0/gboard-voice-patches-1.1.0.mpp",
   "signature_download_url": "",
-  "version": "1.0.2"
+  "version": "1.1.0"
 }

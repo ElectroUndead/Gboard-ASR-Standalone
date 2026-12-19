@@ -30,6 +30,7 @@ public final class VoiceSpacebarRuntime {
         if (softKeyView == null) return;
         Context ctx = softKeyView.getContext();
         VoiceRuntime.seedAppContext(ctx);
+        try { dev.electroundead.gboardvoice.yandexdict.GboardYandexDictRuntime.onSoftKeyBound(softKeyView); } catch (Throwable ignored) {}
         String name = resolveViewIdName(softKeyView);
         if (name == null) return;
         if ("key_pos_space".equals(name) || name.contains("space_bar")) {
@@ -40,7 +41,7 @@ public final class VoiceSpacebarRuntime {
             CharSequence desc = softKeyView.getContentDescription();
             if ("key_pos_header_voice".equals(name) ||
                     (desc != null && (desc.toString().toLowerCase().contains("voice")
-                            || desc.toString().toLowerCase().contains("голос")))) {
+                            || desc.toString().toLowerCase().contains("РіРѕР»РѕСЃ")))) {
                 softKeyView.setVisibility(View.INVISIBLE);
                 softKeyView.setEnabled(false);
             }
