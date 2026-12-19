@@ -4,7 +4,9 @@
 
 ## Подключение источника в Morphe Manager
 
-Добавьте URL манифеста источника патчей:
+Этот источник рассчитан на работу **поверх официального патча [vortexnode/GboardSamsung](https://github.com/vortexnode/GboardSamsung)** (Samsung Patch): он не заменяет его, а добавляет голосовой движок, внешний офлайн-словарь и совместимость эффектов.
+
+Добавьте URL манифеста источника патчей в Morphe Manager (*Настройки → Источники патчей → Добавить*):
 
 ```text
 https://raw.githubusercontent.com/ElectroUndead/gboard-voice-patches/main/patches-bundle.json
@@ -21,10 +23,9 @@ https://raw.githubusercontent.com/ElectroUndead/gboard-voice-patches/main/patche
   - **Deepgram** (`nova-3`)
   - **Groq** (`whisper-large-v3-turbo`)
 - **Голос по правой части пробела** (режим удержания или переключения) + опция скрытия микрофона в шапке клавиатуры.
+- **Внешний офлайн-словарь (YDIC):** подсказки и предсказание следующего слова (биграммы/триграммы) поверх панели кандидатов Gboard с тумблером и выбором `.ydic`-файла в настройках.
+- **Совместимость «Жидкого стекла» и эффектов Keys Cafe:** оба эффекта работают одновременно без взаимного отключения и без поломки шейдера.
 - **Резервная копия настроек и ключей в JSON** (экспорт/импорт).
-
-## Что вырезано для лёгкости и стабильности
-Нет `sherpa-onnx`, старых FUTO GGUF-библиотек, зависимостей от FUTO/Whisperian, легаси-кода Android 9, фиксов стрелок Word/WPS, Rambler и iOS Emoji.
 
 ## Сборка
 
@@ -37,5 +38,5 @@ https://raw.githubusercontent.com/ElectroUndead/gboard-voice-patches/main/patche
 ```
 
 ## Автор и благодарности
-- **ElectroUndead** — голосовой движок `GigaAM-Dev`, облачные провайдеры (ElevenLabs / Deepgram / Groq), управление с пробела и сборка независимого источника — [Boosty](https://boosty.to/electroundead)
+- **ElectroUndead** — голосовой движок `GigaAM-Dev`, облачные провайдеры (ElevenLabs / Deepgram / Groq), внешний офлайн-словарь (YDIC), совместимость Liquid Glass + Keys Cafe, управление с пробела и сборка независимого источника — [Boosty](https://boosty.to/electroundead)
 - **vortexnode** — апстрим-патчи интерфейса и функций Samsung для Gboard: [vortexnode/GboardSamsung](https://github.com/vortexnode/GboardSamsung)
