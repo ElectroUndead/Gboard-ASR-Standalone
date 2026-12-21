@@ -21,7 +21,10 @@ import android.widget.TextView;
 
 public final class VoiceDictationOverlay {
     private static final String TAG_MODAL = "gigaam_dictation_modal";
+    private static final String TAG_TITLE = "gigaam_dictation_title";
+    private static final String TAG_HINT = "gigaam_dictation_hint";
     private static final String TAG_STATUS = "gigaam_dictation_status";
+    private static final String TAG_PREVIEW = "gigaam_dictation_preview";
     private static final String TAG_LEVEL = "gigaam_dictation_level";
     private static final String TAG_PAUSE = "gigaam_dictation_pause";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -29,6 +32,10 @@ public final class VoiceDictationOverlay {
     private VoiceDictationOverlay() {}
 
     public static void show(InputMethodService ims) {
+        show(ims, false, true);
+    }
+
+    public static void show(InputMethodService ims, boolean streamMode, boolean localStreamSupported) {
         if (ims == null) return;
         MAIN.post(() -> {
             try {
@@ -37,7 +44,23 @@ public final class VoiceDictationOverlay {
                 View decorView = window.getWindow().getDecorView();
                 if (!(decorView instanceof ViewGroup)) return;
                 ViewGroup decor = (ViewGroup) decorView;
-                if (decor.findViewWithTag(TAG_MODAL) != null) {
+                String titleText = streamMode ? "Диктовка GigaAM · стрим (бета)" : "Диктовка GigaAM";
+                String hintText = streamMode
+                        ? (localStreamSupported
+                                ? "Экспериментально: текст обновляется здесь во время речи, в поле вставится по «Готово»."
+                                : "Для облачного движка текст появится после нажатия «Готово».")
+                        : "Говорите. Когда закончите, нажмите «Готово» — текст вставится в поле.";
+                View existing = decor.findViewWithTag(TAG_MODAL);
+                if (existing != null) {
+                    View existingTitle = existing.findViewWithTag(TAG_TITLE);
+                    if (existingTitle instanceof TextView) ((TextView) existingTitle).setText(titleText);
+                    View existingHint = existing.findViewWithTag(TAG_HINT);
+                    if (existingHint instanceof TextView) ((TextView) existingHint).setText(hintText);
+                    View existingPreview = existing.findViewWithTag(TAG_PREVIEW);
+                    if (existingPreview instanceof TextView) {
+                        ((TextView) existingPreview).setText("");
+                        existingPreview.setVisibility(streamMode ? View.VISIBLE : View.GONE);
+                    }
                     setStatus(ims, "Слушаю… 0 с");
                     return;
                 }
@@ -48,6 +71,7 @@ public final class VoiceDictationOverlay {
                 int textPrimary = dark ? 0xFFF2F4F7 : 0xFF14161A;
                 int textSecondary = dark ? 0xFF9EA4B0 : 0xFF667085;
                 int cardColor = dark ? 0xFF1B1D21 : 0xFFFFFFFF;
+                int previewBgColor = dark ? 0xFF252830 : 0xFFF3F5F8;
                 int accent = 0xFF5A9BFF;
 
                 FrameLayout modal = new FrameLayout(ims);
@@ -65,7 +89,8 @@ public final class VoiceDictationOverlay {
                 card.setBackground(cardBg);
 
                 TextView title = new TextView(ims);
-                title.setText("Диктовка GigaAM");
+                title.setTag(TAG_TITLE);
+                title.setText(titleText);
                 title.setTextColor(textPrimary);
                 title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
                 title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -85,7 +110,8 @@ public final class VoiceDictationOverlay {
                 card.addView(status, statusLp);
 
                 TextView hint = new TextView(ims);
-                hint.setText("Говорите. Когда закончите, нажмите «Готово» — текст вставится в поле.");
+                hint.setTag(TAG_HINT);
+                hint.setText(hintText);
                 hint.setTextColor(textSecondary);
                 hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
                 hint.setGravity(Gravity.CENTER);
@@ -93,6 +119,27 @@ public final class VoiceDictationOverlay {
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 hintLp.topMargin = dp(ims, 8);
                 card.addView(hint, hintLp);
+
+                TextView preview = new TextView(ims);
+                preview.setTag(TAG_PREVIEW);
+                preview.setText("");
+                preview.setHint(localStreamSupported ? "Предпросмотр появится здесь…" : "Ожидание завершения записи…");
+                preview.setHintTextColor(textSecondary);
+                preview.setTextColor(textPrimary);
+                preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                preview.setMaxLines(4);
+                preview.setEllipsize(android.text.TextUtils.TruncateAt.START);
+                preview.setGravity(Gravity.START | Gravity.TOP);
+                preview.setPadding(dp(ims, 14), dp(ims, 10), dp(ims, 14), dp(ims, 10));
+                GradientDrawable previewBg = new GradientDrawable();
+                previewBg.setColor(previewBgColor);
+                previewBg.setCornerRadius(dp(ims, 14));
+                preview.setBackground(previewBg);
+                preview.setVisibility(streamMode ? View.VISIBLE : View.GONE);
+                LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                previewLp.topMargin = dp(ims, 12);
+                card.addView(preview, previewLp);
 
                 ProgressBar level = new ProgressBar(
                         ims, null, android.R.attr.progressBarStyleHorizontal);
@@ -235,6 +282,26 @@ public final class VoiceDictationOverlay {
         if (totalSec < 60L) return totalSec + " с";
         long rem = totalSec % 60L;
         return (totalSec / 60L) + ":" + (rem < 10L ? "0" : "") + rem;
+    }
+
+    public static void updateTranscript(InputMethodService ims, String text) {
+        if (ims == null) return;
+        MAIN.post(() -> {
+            try {
+                Dialog window = ims.getWindow();
+                if (window == null || window.getWindow() == null) return;
+                View decorView = window.getWindow().getDecorView();
+                if (!(decorView instanceof ViewGroup)) return;
+                View modal = ((ViewGroup) decorView).findViewWithTag(TAG_MODAL);
+                if (modal == null) return;
+                View preview = modal.findViewWithTag(TAG_PREVIEW);
+                if (preview instanceof TextView) {
+                    TextView tv = (TextView) preview;
+                    tv.setText(text == null ? "" : text);
+                    tv.setVisibility(View.VISIBLE);
+                }
+            } catch (Throwable ignored) {}
+        });
     }
 
     public static void setStatus(InputMethodService ims, String text) {

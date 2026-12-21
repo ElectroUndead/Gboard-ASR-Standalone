@@ -70,6 +70,7 @@ public final class VoiceSettingsActivity extends Activity {
 
     private TextView providerValueView;
     private TextView variantValueView;
+    private TextView modeValueView;
     private TextView historySummaryView;
     private TextView cloudSummaryView;
     private TextView modelStatusView;
@@ -100,6 +101,7 @@ public final class VoiceSettingsActivity extends Activity {
         super.onResume();
         refreshProviderLabel();
         refreshVariantLabel();
+        refreshModeLabel();
         refreshHistorySummary();
         refreshCloudSummary();
         refreshModelStatus();
@@ -190,6 +192,8 @@ public final class VoiceSettingsActivity extends Activity {
         providerValueView = addMenuRow(voiceCard, "Активный движок", "", this::showProviderDialog);
         addDivider(voiceCard);
         variantValueView = addMenuRow(voiceCard, "Вариант модели GigaAM-Dev", "", this::showVariantDialog);
+        addDivider(voiceCard);
+        modeValueView = addMenuRow(voiceCard, "Режим диктовки", "", this::showDictationModeDialog);
         addDivider(voiceCard);
 
         // Model status + progress + action buttons inside card
@@ -357,6 +361,7 @@ public final class VoiceSettingsActivity extends Activity {
         setContentView(outer);
         refreshProviderLabel();
         refreshVariantLabel();
+        refreshModeLabel();
         refreshHistorySummary();
         refreshCloudSummary();
         refreshModelStatus();
@@ -447,6 +452,33 @@ public final class VoiceSettingsActivity extends Activity {
         if (variantValueView == null) return;
         boolean is10k = VoiceSettings.VARIANT_10K.equals(VoiceSettings.getModelVariant(this));
         variantValueView.setText(is10k ? "GigaAM-Dev 10K Q8_0" : "GigaAM-Dev Q8_0 (рекомендуемая)");
+    }
+
+    private void showDictationModeDialog() {
+        String[] labels = {
+                "Модалка (рекомендуется)",
+                "Стриминг (экспериментально)"
+        };
+        int checked = VoiceSettings.isStreamMode(this) ? 1 : 0;
+        new AlertDialog.Builder(this)
+                .setTitle("Режим диктовки")
+                .setMessage("В режиме стриминга текст обновляется во время речи прямо в окне диктовки и вставляется в поле по кнопке «Готово». Режим экспериментальный: на длинных фразах и слабых телефонах возможны задержки или ошибки на стыках.")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    VoiceSettings.setDictationMode(this,
+                            which == 1 ? VoiceSettings.DICTATION_MODE_STREAM : VoiceSettings.DICTATION_MODE_MODAL);
+                    refreshModeLabel();
+                    d.dismiss();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void refreshModeLabel() {
+        if (modeValueView == null) return;
+        boolean stream = VoiceSettings.isStreamMode(this);
+        modeValueView.setText(stream
+                ? "Стриминг (экспериментально) • текст в окне во время речи"
+                : "Модалка (рекомендуется) • вставка по «Готово»");
     }
 
     private void refreshHistorySummary() {

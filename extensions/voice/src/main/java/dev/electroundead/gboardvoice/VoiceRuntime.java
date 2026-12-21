@@ -32,6 +32,9 @@ public final class VoiceRuntime {
     private static final String TAG = "GboardVoice";
     private static final int SAMPLE_RATE = 16000;
     private static final int MAX_RECORD_SECONDS = 90;
+    private static final long STREAM_PARTIAL_INTERVAL_MS = 1200L;
+    private static final int STREAM_MIN_NEW_SAMPLES = SAMPLE_RATE / 2; // 0.5 s
+    private static final double STREAM_SPEECH_RMS_THRESHOLD = 280.0;
 
     private static volatile Context sAppContext;
     private static volatile WeakReference<InputMethodService> sImsRef = new WeakReference<>(null);
@@ -52,6 +55,9 @@ public final class VoiceRuntime {
     private static volatile long sElapsedMs = 0L;
     private static volatile String sLastCommittedText = "";
     private static volatile long sLastCommitAt = 0L;
+    private static volatile String sStopReason = "unknown";
+    private static StreamingTranscriptBuffer sWorkerStreamBuffer; // WORKER thread only
+    private static long sWorkerStreamSessionId = -1L; // WORKER thread only
 
     private VoiceRuntime() {}
 
@@ -94,7 +100,7 @@ public final class VoiceRuntime {
 
     public static void onInputWindowHidden() {
         if (sRecording.get()) {
-            stopAndTranscribe(true);
+            stopAndTranscribe(true, "window_hidden");
         }
     }
 
@@ -109,7 +115,7 @@ public final class VoiceRuntime {
 
     public static void onStopRecognition() {
         if (sRecording.get()) {
-            stopAndTranscribe(false);
+            stopAndTranscribe(false, "stop_recognition");
         }
     }
 
@@ -120,7 +126,7 @@ public final class VoiceRuntime {
             return false;
         }
         if (sRecording.get()) {
-            stopAndTranscribe(false);
+            stopAndTranscribe(false, "voice_button");
         } else {
             startRecording(ctx);
         }
@@ -141,7 +147,7 @@ public final class VoiceRuntime {
         InputMethodService ims = sImsRef.get();
         if (sRecording.get()) {
             if (ims != null) VoiceDictationOverlay.setStatus(ims, "Распознаю…");
-            stopAndTranscribe(false);
+            stopAndTranscribe(false, "overlay_done");
         } else if (ims != null) {
             VoiceDictationOverlay.setStatus(ims, "Распознаю…");
         }
@@ -149,7 +155,7 @@ public final class VoiceRuntime {
 
     public static void cancelDictationFromOverlay() {
         InputMethodService ims = sImsRef.get();
-        stopAndTranscribe(true);
+        stopAndTranscribe(true, "overlay_cancel");
         if (ims != null) VoiceDictationOverlay.dismiss(ims);
     }
 
@@ -167,7 +173,7 @@ public final class VoiceRuntime {
     public static void onSmartDictationStop(Object dictation) {
         sSmartDictationIntercept.set(false);
         if (sRecording.get()) {
-            stopAndTranscribe(false);
+            stopAndTranscribe(false, "smart_dictation_stop");
         }
     }
 
@@ -184,7 +190,7 @@ public final class VoiceRuntime {
         if (sRecording.get() && event != null && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
             // Avoid cancelling on the very first touch that started recording (<350 ms)
             if (System.currentTimeMillis() - sRecordStartedAt > 350L) {
-                stopAndTranscribe(false);
+                stopAndTranscribe(false, "keyboard_touch");
                 return true;
             }
         }
@@ -202,14 +208,14 @@ public final class VoiceRuntime {
 
     public static void stopFromSpacebar() {
         if (sRecording.get()) {
-            stopAndTranscribe(false);
+            stopAndTranscribe(false, "spacebar_release");
         }
     }
 
     public static void toggleOrStart(Context ctx, boolean forceStart) {
         seedAppContext(ctx);
         if (sRecording.get()) {
-            if (!forceStart) stopAndTranscribe(false);
+            if (!forceStart) stopAndTranscribe(false, "toggle");
             return;
         }
         startRecording(ctx);
@@ -247,22 +253,28 @@ public final class VoiceRuntime {
         sDiscard.set(false);
         sPaused.set(false);
         sElapsedMs = 0L;
+        sStopReason = "max_duration";
+        final boolean streamMode = VoiceSettings.isStreamMode(ctx);
+        final boolean localStreamSupported = streamMode && VoiceSettings.PROVIDER_GIGAAM_DEV.equals(provider);
         final long sessionId = sSessionSeq.incrementAndGet();
         sRecordStartedAt = System.currentTimeMillis();
+        Log.i(TAG, "[s=" + sessionId + "] start mode=" + (streamMode ? "stream" : "modal")
+                + " localStream=" + localStreamSupported + " provider=" + provider);
         final InputMethodService activeIms = sImsRef.get();
         if (activeIms != null) {
-            VoiceDictationOverlay.show(activeIms);
+            VoiceDictationOverlay.show(activeIms, streamMode, localStreamSupported);
         } else {
             toast(ctx, "Слушаю… (нажмите ещё раз для вставки)");
         }
 
         final Context appCtx = ctx.getApplicationContext();
-        Thread t = new Thread(() -> recordLoop(appCtx, sessionId), "gboard-voice-rec");
+        Thread t = new Thread(() -> recordLoop(appCtx, sessionId, localStreamSupported), "gboard-voice-rec");
         sRecordThread = t;
         t.start();
     }
 
-    private static void stopAndTranscribe(boolean discard) {
+    private static void stopAndTranscribe(boolean discard, String reason) {
+        sStopReason = reason == null ? "unknown" : reason;
         if (discard) {
             sDiscard.set(true);
             sSessionSeq.incrementAndGet();
@@ -301,7 +313,7 @@ public final class VoiceRuntime {
         try { recorder.release(); } catch (Throwable ignored) {}
     }
 
-    private static void recordLoop(Context ctx, long sessionId) {
+    private static void recordLoop(Context ctx, long sessionId, boolean localStreamEnabled) {
         int minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         int bufSize = Math.max(minBuf * 2, SAMPLE_RATE / 2);
@@ -309,6 +321,11 @@ public final class VoiceRuntime {
         List<short[]> chunks = new ArrayList<>();
         int totalSamples = 0;
         int maxSamples = SAMPLE_RATE * MAX_RECORD_SECONDS;
+        double peakRms = 0.0;
+        boolean speechSeen = false;
+        long lastPartialAt = 0L;
+        int lastPartialSamples = 0;
+        final AtomicBoolean partialQueued = new AtomicBoolean(false);
 
         try {
             short[] buf = new short[2048];
@@ -344,20 +361,64 @@ public final class VoiceRuntime {
                     System.arraycopy(buf, 0, copy, 0, read);
                     chunks.add(copy);
                     totalSamples += read;
+
+                    double sumSquares = 0.0;
+                    for (short s : copy) sumSquares += (double) s * (double) s;
+                    double rms = Math.sqrt(sumSquares / read);
+                    if (rms > peakRms) peakRms = rms;
+                    if (rms >= STREAM_SPEECH_RMS_THRESHOLD) speechSeen = true;
+
                     if (overlayIms != null && now - lastLevelAt >= 100L) {
                         lastLevelAt = now;
-                        double sumSquares = 0.0;
-                        for (short s : copy) sumSquares += (double) s * (double) s;
-                        double rms = Math.sqrt(sumSquares / read);
                         int level = (int) Math.min(100L, Math.round(rms / 8.0));
                         VoiceDictationOverlay.updateLevel(overlayIms, level, elapsedMs);
+                    }
+
+                    if (localStreamEnabled
+                            && speechSeen
+                            && !partialQueued.get()
+                            && totalSamples - lastPartialSamples >= STREAM_MIN_NEW_SAMPLES
+                            && now - lastPartialAt >= STREAM_PARTIAL_INTERVAL_MS) {
+                        lastPartialAt = now;
+                        lastPartialSamples = totalSamples;
+                        final float[] snapshot = flattenPcm(chunks, totalSamples);
+                        partialQueued.set(true);
+                        WORKER.execute(() -> {
+                            try {
+                                if (!sRecording.get() || sDiscard.get() || sSessionSeq.get() != sessionId) {
+                                    return;
+                                }
+                                StreamingTranscriptBuffer streamBuf = getOrCreateStreamBuffer(sessionId);
+                                String preview = streamBuf.decodeFull(
+                                        snapshot,
+                                        snapshot.length,
+                                        slice -> transcribeWithGigaAmLocal(ctx, slice),
+                                        (idx, from, to, rawChars, totalChars, ms) -> Log.i(
+                                                TAG,
+                                                "[s=" + sessionId + "] chunk#" + idx
+                                                        + " [" + formatSec(from) + ".." + formatSec(to) + "s]"
+                                                        + " rawChars=" + rawChars + " totalChars=" + totalChars
+                                                        + " ms=" + ms));
+                                if (sRecording.get() && !sDiscard.get() && sSessionSeq.get() == sessionId) {
+                                    InputMethodService ims = sImsRef.get();
+                                    if (ims != null && preview != null && !preview.isEmpty()) {
+                                        VoiceDictationOverlay.updateTranscript(ims, preview);
+                                    }
+                                }
+                            } catch (Throwable t) {
+                                Log.w(TAG, "[s=" + sessionId + "] stream partial failed ("
+                                        + formatSec(snapshot.length) + "s)", t);
+                            } finally {
+                                partialQueued.set(false);
+                            }
+                        });
                     }
                 } else {
                     lastTickAt = now;
                 }
             }
         } catch (Throwable t) {
-            Log.e(TAG, "Recording failed", t);
+            Log.e(TAG, "[s=" + sessionId + "] Recording failed", t);
             toast(ctx, "Ошибка записи: " + t.getMessage());
             sRecording.set(false);
             InputMethodService ims = sImsRef.get();
@@ -369,7 +430,12 @@ public final class VoiceRuntime {
             releaseRecorder(recorder);
         }
 
+        final String stopReason = sStopReason;
+        final double sessionPeakRms = peakRms;
         if (sDiscard.get() || sSessionSeq.get() != sessionId || totalSamples < SAMPLE_RATE / 5) {
+            Log.i(TAG, "[s=" + sessionId + "] aborted reason=" + stopReason
+                    + " discard=" + sDiscard.get() + " dur=" + formatSec(totalSamples)
+                    + "s peakRms=" + Math.round(sessionPeakRms));
             if (!sDiscard.get() && sSessionSeq.get() == sessionId) {
                 toast(ctx, "Речь не распознана");
                 InputMethodService ims = sImsRef.get();
@@ -377,6 +443,59 @@ public final class VoiceRuntime {
             }
             return;
         }
+
+        final float[] finalPcm = flattenPcm(chunks, totalSamples);
+        WORKER.execute(() -> {
+            try {
+                if (sDiscard.get() || sSessionSeq.get() != sessionId) return;
+                long t0 = System.currentTimeMillis();
+                String rawText;
+                int chunkCount = 0;
+                if (localStreamEnabled) {
+                    StreamingTranscriptBuffer streamBuf = getOrCreateStreamBuffer(sessionId);
+                    rawText = streamBuf.decodeFull(
+                            finalPcm,
+                            finalPcm.length,
+                            slice -> transcribeWithGigaAmLocal(ctx, slice),
+                            (idx, from, to, rawChars, totalChars, ms) -> Log.i(
+                                    TAG,
+                                    "[s=" + sessionId + "] chunk#" + idx
+                                            + " [" + formatSec(from) + ".." + formatSec(to) + "s]"
+                                            + " rawChars=" + rawChars + " totalChars=" + totalChars
+                                            + " ms=" + ms));
+                    chunkCount = streamBuf.getChunkCount();
+                    clearStreamBuffer(sessionId);
+                } else {
+                    rawText = transcribeWithConfiguredProvider(ctx, finalPcm);
+                }
+                String text = deduplicatePhrase(rawText);
+                long ms = System.currentTimeMillis() - t0;
+                Log.i(TAG, "[s=" + sessionId + "] final mode=" + (localStreamEnabled ? "stream" : "modal")
+                        + " reason=" + stopReason
+                        + " dur=" + formatSec(finalPcm.length) + "s"
+                        + " peakRms=" + Math.round(sessionPeakRms)
+                        + " chunks=" + chunkCount
+                        + " rawChars=" + (rawText == null ? 0 : rawText.length())
+                        + " outChars=" + text.length()
+                        + " ms=" + ms);
+                if (sDiscard.get() || sSessionSeq.get() != sessionId) return;
+                if (!text.isEmpty()) {
+                    commitTextToEditor(sessionId, text);
+                } else {
+                    toast(ctx, "Речь не распознана");
+                    InputMethodService ims = sImsRef.get();
+                    if (ims != null) VoiceDictationOverlay.dismiss(ims);
+                }
+            } catch (Throwable t) {
+                Log.e(TAG, "[s=" + sessionId + "] Transcription failed", t);
+                toast(ctx, "Ошибка распознавания: " + t.getMessage());
+                InputMethodService ims = sImsRef.get();
+                if (ims != null) VoiceDictationOverlay.dismiss(ims);
+            }
+        });
+    }
+
+    private static float[] flattenPcm(List<short[]> chunks, int totalSamples) {
         float[] pcm = new float[totalSamples];
         int pos = 0;
         for (short[] c : chunks) {
@@ -384,29 +503,34 @@ public final class VoiceRuntime {
                 pcm[pos++] = s / 32768.0f;
             }
         }
-        final float[] finalPcm = pcm;
-        WORKER.execute(() -> {
-            try {
-                if (sDiscard.get() || sSessionSeq.get() != sessionId) return;
-                long t0 = System.currentTimeMillis();
-                String text = deduplicatePhrase(transcribeWithConfiguredProvider(ctx, finalPcm));
-                long ms = System.currentTimeMillis() - t0;
-                Log.i(TAG, "Transcribed in " + ms + "ms: " + text);
-                if (sDiscard.get() || sSessionSeq.get() != sessionId) return;
-                if (text != null && !text.isEmpty()) {
-                    commitTextToEditor(text);
-                } else {
-                    toast(ctx, "Речь не распознана");
-                    InputMethodService ims = sImsRef.get();
-                    if (ims != null) VoiceDictationOverlay.dismiss(ims);
-                }
-            } catch (Throwable t) {
-                Log.e(TAG, "Transcription failed", t);
-                toast(ctx, "Ошибка распознавания: " + t.getMessage());
-                InputMethodService ims = sImsRef.get();
-                if (ims != null) VoiceDictationOverlay.dismiss(ims);
-            }
-        });
+        return pcm;
+    }
+
+    private static StreamingTranscriptBuffer getOrCreateStreamBuffer(long sessionId) {
+        if (sWorkerStreamBuffer == null || sWorkerStreamSessionId != sessionId) {
+            sWorkerStreamBuffer = new StreamingTranscriptBuffer();
+            sWorkerStreamSessionId = sessionId;
+        }
+        return sWorkerStreamBuffer;
+    }
+
+    private static void clearStreamBuffer(long sessionId) {
+        if (sWorkerStreamSessionId == sessionId) {
+            sWorkerStreamBuffer = null;
+            sWorkerStreamSessionId = -1L;
+        }
+    }
+
+    private static String transcribeWithGigaAmLocal(Context ctx, float[] pcm) {
+        File model = VoiceModelManager.resolveActiveModelFile(ctx);
+        if (model == null) {
+            throw new IllegalStateException("Модель GigaAM-Dev не скачана");
+        }
+        return TranscribeNative.transcribe(model, pcm, VoiceSettings.getLanguage(ctx), VoiceSettings.getThreads(ctx));
+    }
+
+    private static String formatSec(int samples) {
+        return String.format(java.util.Locale.US, "%.1f", samples / (double) SAMPLE_RATE);
     }
 
     static String deduplicatePhrase(String raw) {
@@ -454,18 +578,24 @@ public final class VoiceRuntime {
         return TranscribeNative.transcribe(model, pcm, lang, VoiceSettings.getThreads(ctx));
     }
 
-    private static void commitTextToEditor(String rawText) {
+    private static void commitTextToEditor(long sessionId, String rawText) {
         MAIN.post(() -> {
             InputMethodService ims = sImsRef.get();
-            if (ims == null) return;
+            if (ims == null) {
+                Log.w(TAG, "[s=" + sessionId + "] commit skipped: no active IMS");
+                return;
+            }
             InputConnection ic = ims.getCurrentInputConnection();
-            if (ic == null) return;
+            if (ic == null) {
+                Log.w(TAG, "[s=" + sessionId + "] commit skipped: no InputConnection");
+                return;
+            }
             String trimmed = rawText.trim();
             if (trimmed.isEmpty()) return;
 
             long now = System.currentTimeMillis();
             if (trimmed.equalsIgnoreCase(sLastCommittedText) && (now - sLastCommitAt) < 2500L) {
-                Log.w(TAG, "Skipped duplicate commit within 2.5s: " + trimmed);
+                Log.w(TAG, "[s=" + sessionId + "] Skipped duplicate commit within 2.5s: " + trimmed);
                 return;
             }
 
@@ -473,7 +603,7 @@ public final class VoiceRuntime {
             if (before != null) {
                 String beforeTrim = before.toString().trim();
                 if (beforeTrim.endsWith(trimmed) && (now - sLastCommitAt) < 5000L) {
-                    Log.w(TAG, "Skipped duplicate commit already present before cursor: " + trimmed);
+                    Log.w(TAG, "[s=" + sessionId + "] Skipped duplicate commit already present before cursor");
                     return;
                 }
             }
@@ -485,7 +615,8 @@ public final class VoiceRuntime {
                     out = " " + out;
                 }
             }
-            ic.commitText(out, 1);
+            boolean committed = ic.commitText(out, 1);
+            Log.i(TAG, "[s=" + sessionId + "] commitText ok=" + committed + " chars=" + out.length());
             sLastCommittedText = trimmed;
             sLastCommitAt = now;
             VoiceDictationOverlay.dismiss(ims);
