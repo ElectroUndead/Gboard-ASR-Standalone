@@ -31,11 +31,11 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class VoiceRuntime {
     private static final String TAG = "GboardVoice";
     private static final int SAMPLE_RATE = 16000;
-    private static final int MAX_RECORD_SECONDS = 90;
-    private static final long STREAM_PARTIAL_INTERVAL_MS = 1600L;
-    private static final long STREAM_MAX_PARTIAL_INTERVAL_MS = 4500L;
+    private static final int MAX_RECORD_SECONDS = 300; // 5 min safety cap
+    private static final long STREAM_PARTIAL_INTERVAL_MS = 1200L;
+    private static final long STREAM_MAX_PARTIAL_INTERVAL_MS = 3500L;
     private static final int STREAM_MIN_NEW_SAMPLES = SAMPLE_RATE / 2; // 0.5 s
-    private static final double STREAM_SPEECH_RMS_THRESHOLD = 280.0;
+    private static final double STREAM_SPEECH_RMS_THRESHOLD = 220.0;
 
     private static volatile Context sAppContext;
     private static volatile WeakReference<InputMethodService> sImsRef = new WeakReference<>(null);
@@ -51,6 +51,7 @@ public final class VoiceRuntime {
     private static final AtomicBoolean sDiscard = new AtomicBoolean(false);
     private static final AtomicLong sSessionSeq = new AtomicLong(0L);
     private static final AtomicBoolean sSmartDictationIntercept = new AtomicBoolean(false);
+    private static final AtomicBoolean sPreloadQueued = new AtomicBoolean(false);
     private static volatile Thread sRecordThread;
     private static volatile long sRecordStartedAt;
     private static volatile long sElapsedMs = 0L;
@@ -96,7 +97,29 @@ public final class VoiceRuntime {
             InputMethodService ims = (InputMethodService) imsObj;
             sImsRef = new WeakReference<>(ims);
             seedAppContext(ims);
+            preloadModelIfNeeded(ims.getApplicationContext());
         }
+    }
+
+    private static void preloadModelIfNeeded(Context ctx) {
+        if (ctx == null || sRecording.get()) return;
+        if (!VoiceSettings.PROVIDER_GIGAAM_DEV.equals(VoiceSettings.getProvider(ctx))) return;
+        final File model = VoiceModelManager.resolveActiveModelFile(ctx);
+        if (model == null) return;
+        final int threads = VoiceSettings.getThreads(ctx);
+        if (TranscribeNative.isModelLoaded(model, threads)) return;
+        if (!sPreloadQueued.compareAndSet(false, true)) return;
+        WORKER.execute(() -> {
+            try {
+                if (!TranscribeNative.isModelLoaded(model, threads)) {
+                    TranscribeNative.preload(model, threads);
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Model preload failed", t);
+            } finally {
+                sPreloadQueued.set(false);
+            }
+        });
     }
 
     public static void onInputWindowHidden() {
@@ -173,8 +196,11 @@ public final class VoiceRuntime {
 
     public static void onSmartDictationStop(Object dictation) {
         sSmartDictationIntercept.set(false);
+        // Do not let Gboard's internal Smart Dictation idle/failsafe timers abort an active
+        // GigaAM overlay recording; explicit Done/Cancel, mic toggle, spacebar release, or
+        // hiding the keyboard will stop the session cleanly.
         if (sRecording.get()) {
-            stopAndTranscribe(false, "smart_dictation_stop");
+            Log.i(TAG, "Ignoring stock smart_dictation_stop while GigaAM recording is active");
         }
     }
 
@@ -386,6 +412,9 @@ public final class VoiceRuntime {
                         final float[] snapshot = flattenPcm(chunks, totalSamples);
                         partialQueued.set(true);
                         WORKER.execute(() -> {
+                            File modelFile = VoiceModelManager.resolveActiveModelFile(ctx);
+                            int threads = VoiceSettings.getThreads(ctx);
+                            boolean wasModelWarm = modelFile != null && TranscribeNative.isModelLoaded(modelFile, threads);
                             long pt0 = SystemClock.elapsedRealtime();
                             try {
                                 if (!sRecording.get() || sDiscard.get() || sSessionSeq.get() != sessionId) {
@@ -412,10 +441,14 @@ public final class VoiceRuntime {
                                 Log.w(TAG, "[s=" + sessionId + "] stream partial failed ("
                                         + formatSec(snapshot.length) + "s)", t);
                             } finally {
-                                long spent = SystemClock.elapsedRealtime() - pt0;
-                                long next = Math.max(STREAM_PARTIAL_INTERVAL_MS,
-                                        Math.min(STREAM_MAX_PARTIAL_INTERVAL_MS, spent * 2L));
-                                adaptiveIntervalMs.set(next);
+                                if (wasModelWarm) {
+                                    long spent = SystemClock.elapsedRealtime() - pt0;
+                                    long next = Math.max(STREAM_PARTIAL_INTERVAL_MS,
+                                            Math.min(STREAM_MAX_PARTIAL_INTERVAL_MS, (spent * 3L) / 2L));
+                                    adaptiveIntervalMs.set(next);
+                                } else {
+                                    adaptiveIntervalMs.set(STREAM_PARTIAL_INTERVAL_MS);
+                                }
                                 partialQueued.set(false);
                             }
                         });
