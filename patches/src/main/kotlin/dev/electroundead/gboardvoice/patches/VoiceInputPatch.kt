@@ -18,7 +18,7 @@ private val PACKAGE_NAME_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-
 @Suppress("unused")
 val gboardVoiceInputPatch = resourcePatch(
     name = "GigaAM-Dev & Cloud Voice",
-    description = "Lightweight offline GigaAM-Dev (transcribe.cpp) and cloud ASR (ElevenLabs, Deepgram, Groq) voice input for Gboard.",
+    description = "Lightweight offline GigaAM-Dev (transcribe.cpp), cloud ASR (ElevenLabs, Deepgram, Groq), dynamic dictation modal with pause/resume, and external offline YDIC dictionary for Gboard.",
     default = true,
 ) {
     val packageNameOption = stringOption(

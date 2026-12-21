@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-19T05:29:23",
-  "description": "## v1.1.0 (2026-12-19)\n\n- **External Offline Dictionary (YDIC):** Added YDIC offline dictionary & next-word (bigram/trigram) suggestion overlay over Gboard's candidate strip, with settings toggle and `.ydic` file picker in Voice Settings.\n- **Liquid Glass + Keys Cafe Compatibility:** Keys Cafe key effects now work simultaneously alongside Liquid Glass without disabling each other or breaking the glass shader.",
-  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.1.0/gboard-voice-patches-1.1.0.mpp",
+  "created_at": "2026-12-21T12:10:00",
+  "description": "## v1.2.0 (2026-12-21)\n\n- **Dynamic GigaAM Dictation Modal:** recording timer, live microphone level bar, Pause/Resume with a single combined transcription, Done/Cancel actions, and protection against duplicate insertion.\n- **Clipboard & History:** optional auto-copy of each recognized phrase to the clipboard and a local dictation history (up to 100 entries) in Voice Settings.\n- **Voice improvements:** direct mic-button handling that bypasses stock Smart Dictation, reliable spacebar push-to-talk, chunked transcription for long recordings, YDIC deletion without resurrection, and a refreshed settings UI.\n- **Preserved features:** offline GigaAM-Dev (transcribe.cpp), cloud ASR (ElevenLabs, Deepgram, Groq), external offline YDIC dictionary, and Liquid Glass + Keys Cafe compatibility.",
+  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.2.0/gboard-voice-patches-1.2.0.mpp",
   "signature_download_url": "",
-  "version": "1.1.0"
+  "version": "1.2.0"
 }

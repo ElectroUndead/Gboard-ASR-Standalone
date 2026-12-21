@@ -1,9 +1,9 @@
 {
-  "version": "1.0.2",
+  "version": "1.2.0",
   "patches": [
     {
       "name": "GigaAM-Dev & Cloud Voice",
-      "description": "Lightweight offline GigaAM-Dev (transcribe.cpp) and cloud ASR (ElevenLabs, Deepgram, Groq) voice input for Gboard.",
+      "description": "Lightweight offline GigaAM-Dev (transcribe.cpp), cloud ASR (ElevenLabs, Deepgram, Groq), dynamic dictation modal with pause/resume, and external offline YDIC dictionary for Gboard.",
       "use": true,
       "dependencies": [],
       "compatiblePackages": {
