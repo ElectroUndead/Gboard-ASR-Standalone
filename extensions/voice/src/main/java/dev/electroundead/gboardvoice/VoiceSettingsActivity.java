@@ -455,22 +455,61 @@ public final class VoiceSettingsActivity extends Activity {
     }
 
     private void showDictationModeDialog() {
-        String[] labels = {
-                "Модалка (рекомендуется)",
-                "Стриминг (экспериментально)"
-        };
-        int checked = VoiceSettings.isStreamMode(this) ? 1 : 0;
-        new AlertDialog.Builder(this)
+        boolean stream = VoiceSettings.isStreamMode(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(12), dp(20), dp(8));
+
+        TextView note = new TextView(this);
+        note.setText("В стриминге текст обновляется во время речи прямо в окне диктовки и вставляется в поле по «Готово». Режим экспериментальный: на длинных фразах и слабых телефонах возможны задержки или ошибки на стыках.");
+        note.setTextColor(colorTextSecondary);
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        note.setPadding(0, 0, 0, dp(12));
+        box.addView(note);
+
+        android.widget.RadioGroup group = new android.widget.RadioGroup(this);
+        group.setOrientation(android.widget.RadioGroup.VERTICAL);
+
+        android.widget.RadioButton rbModal = new android.widget.RadioButton(this);
+        rbModal.setId(View.generateViewId());
+        rbModal.setText("Модалка (рекомендуется)");
+        rbModal.setTextColor(colorTextPrimary);
+        rbModal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        rbModal.setPadding(dp(8), dp(10), dp(8), dp(10));
+        rbModal.setButtonTintList(ColorStateList.valueOf(colorAccent));
+        rbModal.setChecked(!stream);
+        group.addView(rbModal);
+
+        android.widget.RadioButton rbStream = new android.widget.RadioButton(this);
+        rbStream.setId(View.generateViewId());
+        rbStream.setText("Стриминг (экспериментально)");
+        rbStream.setTextColor(colorTextPrimary);
+        rbStream.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        rbStream.setPadding(dp(8), dp(10), dp(8), dp(10));
+        rbStream.setButtonTintList(ColorStateList.valueOf(colorAccent));
+        rbStream.setChecked(stream);
+        group.addView(rbStream);
+
+        box.addView(group);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Режим диктовки")
-                .setMessage("В режиме стриминга текст обновляется во время речи прямо в окне диктовки и вставляется в поле по кнопке «Готово». Режим экспериментальный: на длинных фразах и слабых телефонах возможны задержки или ошибки на стыках.")
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    VoiceSettings.setDictationMode(this,
-                            which == 1 ? VoiceSettings.DICTATION_MODE_STREAM : VoiceSettings.DICTATION_MODE_MODAL);
-                    refreshModeLabel();
-                    d.dismiss();
-                })
+                .setView(box)
                 .setNegativeButton("Отмена", null)
-                .show();
+                .create();
+
+        rbModal.setOnClickListener(v -> {
+            VoiceSettings.setDictationMode(this, VoiceSettings.DICTATION_MODE_MODAL);
+            refreshModeLabel();
+            dialog.dismiss();
+        });
+        rbStream.setOnClickListener(v -> {
+            VoiceSettings.setDictationMode(this, VoiceSettings.DICTATION_MODE_STREAM);
+            refreshModeLabel();
+            dialog.dismiss();
+        });
+
+        dialog.show();
     }
 
     private void refreshModeLabel() {
