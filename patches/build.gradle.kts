@@ -5,7 +5,7 @@ tasks.withType<Jar>().configureEach {
 patches {
     about {
         name = "Gboard GigaAM-Dev & Cloud Voice"
-        description = "Lightweight offline GigaAM-Dev (transcribe.cpp), cloud ASR (ElevenLabs, Deepgram, Groq), dynamic dictation modal with pause/resume, and external offline YDIC dictionary for Gboard over GboardSamsung v4.26.0+"
+        description = "Lightweight offline GigaAM-Dev (transcribe.cpp), cloud ASR (ElevenLabs, Deepgram, Groq), dynamic dictation modal with pause/resume, experimental live streaming dictation, and external offline YDIC dictionary for Gboard over GboardSamsung v4.26.0+"
         source = "https://github.com/ElectroUndead/gboard-voice-patches"
         author = "ElectroUndead"
         contact = "https://boosty.to/electroundead"
