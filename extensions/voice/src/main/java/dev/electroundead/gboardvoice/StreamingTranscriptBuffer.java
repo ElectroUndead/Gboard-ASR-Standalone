@@ -13,9 +13,9 @@ final class StreamingTranscriptBuffer {
     static final int MIN_TAIL_SAMPLES = SAMPLE_RATE / 5; // 200 ms
     static final int SEGMENT_TRIGGER_SAMPLES = 18 * SAMPLE_RATE; // 18 s
     static final int SEARCH_BACK_SAMPLES = 5 * SAMPLE_RATE; // search quiet split in [13s, 18s]
-    static final int OVERLAP_SAMPLES = SAMPLE_RATE / 2; // 500 ms left context overlap
+    static final int OVERLAP_SAMPLES = 2 * SAMPLE_RATE; // 2.0 s left context (matches transcribe.cpp)
     static final int ENERGY_WINDOW_SAMPLES = 320; // 20 ms
-    private static final int MAX_OVERLAP_WORDS = 8;
+    private static final int MAX_OVERLAP_WORDS = 14;
 
     interface Transcriber {
         String transcribe(float[] slice) throws Exception;
@@ -118,7 +118,9 @@ final class StreamingTranscriptBuffer {
 
     /**
      * Joins {@code existing} and {@code incoming}, trimming any repeated boundary phrase produced
-     * by the left audio overlap.
+     * by the left audio overlap. Uses exact suffix/prefix matching first, then falls back to the
+     * longest >=2-word interior anchor inside the seam window so a single clipped or altered edge
+     * word never breaks deduplication.
      */
     static String mergeWithOverlap(String existing, String incoming) {
         String a = existing == null ? "" : existing.trim().replaceAll("\\s+", " ");
@@ -128,36 +130,108 @@ final class StreamingTranscriptBuffer {
 
         String[] aWords = a.split(" ");
         String[] bWords = b.split(" ");
-        int maxOverlap = Math.min(MAX_OVERLAP_WORDS, Math.min(aWords.length, bWords.length));
-        int matched = 0;
+        String[] aNorm = new String[aWords.length];
+        String[] bNorm = new String[bWords.length];
+        for (int i = 0; i < aWords.length; i++) aNorm[i] = normalizeWord(aWords[i]);
+        for (int i = 0; i < bWords.length; i++) bNorm[i] = normalizeWord(bWords[i]);
 
+        int maxOverlap = Math.min(MAX_OVERLAP_WORDS, Math.min(aWords.length, bWords.length));
+
+        // 1. Exact suffix/prefix match.
         for (int len = maxOverlap; len >= 1; len--) {
             boolean allEqual = true;
             for (int i = 0; i < len; i++) {
-                String aw = normalizeWord(aWords[aWords.length - len + i]);
-                String bw = normalizeWord(bWords[i]);
+                String aw = aNorm[aWords.length - len + i];
+                String bw = bNorm[i];
                 if (aw.isEmpty() || !aw.equals(bw)) {
                     allEqual = false;
                     break;
                 }
             }
             if (allEqual) {
-                matched = len;
-                break;
+                if (len >= bWords.length) {
+                    return a;
+                }
+                StringBuilder sb = new StringBuilder(a);
+                for (int i = len; i < bWords.length; i++) {
+                    sb.append(' ').append(bWords[i]);
+                }
+                return sb.toString();
             }
         }
 
-        if (matched == 0) {
-            return a + " " + b;
+        // 1b. Clipped left-edge word before an exact suffix match (e.g. "голосового ввода." +
+        //     "Сового ввода предложение..." where the slice started mid-word at "голо|сового").
+        int maxClipped = Math.min(maxOverlap - 1, Math.min(aWords.length - 1, bWords.length - 1));
+        for (int len = maxClipped; len >= 1; len--) {
+            String bFirst = bNorm[0];
+            String aPrev = aNorm[aWords.length - len - 1];
+            if (bFirst.length() < 3 || aPrev.length() <= bFirst.length() || !aPrev.endsWith(bFirst)) {
+                continue;
+            }
+            boolean tailMatches = true;
+            for (int i = 0; i < len; i++) {
+                String aw = aNorm[aWords.length - len + i];
+                String bw = bNorm[1 + i];
+                if (aw.isEmpty() || !aw.equals(bw)) {
+                    tailMatches = false;
+                    break;
+                }
+            }
+            if (tailMatches) {
+                if (1 + len >= bWords.length) {
+                    return a;
+                }
+                StringBuilder sb = new StringBuilder(a);
+                for (int i = 1 + len; i < bWords.length; i++) {
+                    sb.append(' ').append(bWords[i]);
+                }
+                return sb.toString();
+            }
         }
-        if (matched >= bWords.length) {
-            return a;
+
+        // 2. Interior anchor inside the seam window (handles clipped/altered edge words without
+        //    collapsing unrelated sentences that happen to share a 2-word phrase).
+        //    - A 2-word anchor must start at the beginning of b (bi == 0) with <= 2 trailing words in a.
+        //    - A 3+-word anchor allows at most 1 differing leading/trailing word on each side.
+        int aStart = Math.max(0, aWords.length - MAX_OVERLAP_WORDS);
+        int bEnd = Math.min(bWords.length, MAX_OVERLAP_WORDS);
+        int bestLen = 0;
+        int bestA = -1;
+        int bestB = -1;
+        for (int ai = aStart; ai < aWords.length; ai++) {
+            for (int bi = 0; bi < bEnd; bi++) {
+                int len = 0;
+                while (ai + len < aWords.length
+                        && bi + len < bEnd
+                        && !aNorm[ai + len].isEmpty()
+                        && aNorm[ai + len].equals(bNorm[bi + len])) {
+                    len++;
+                }
+                int aTail = aWords.length - (ai + len);
+                boolean allowed = (len >= 2 && bi == 0 && aTail <= 2)
+                        || (len >= 3 && bi <= 1 && aTail <= 1);
+                if (allowed && (len > bestLen || (len == bestLen && ai > bestA))) {
+                    bestLen = len;
+                    bestA = ai;
+                    bestB = bi;
+                }
+            }
         }
-        StringBuilder sb = new StringBuilder(a);
-        for (int i = matched; i < bWords.length; i++) {
-            sb.append(' ').append(bWords[i]);
+        if (bestLen >= 2) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < bestA; i++) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(aWords[i]);
+            }
+            for (int i = bestB; i < bWords.length; i++) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(bWords[i]);
+            }
+            return sb.toString();
         }
-        return sb.toString();
+
+        return a + " " + b;
     }
 
     static String normalizeWord(String word) {
