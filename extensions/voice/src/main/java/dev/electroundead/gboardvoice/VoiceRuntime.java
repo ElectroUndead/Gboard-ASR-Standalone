@@ -32,7 +32,8 @@ public final class VoiceRuntime {
     private static final String TAG = "GboardVoice";
     private static final int SAMPLE_RATE = 16000;
     private static final int MAX_RECORD_SECONDS = 90;
-    private static final long STREAM_PARTIAL_INTERVAL_MS = 1200L;
+    private static final long STREAM_PARTIAL_INTERVAL_MS = 1600L;
+    private static final long STREAM_MAX_PARTIAL_INTERVAL_MS = 4500L;
     private static final int STREAM_MIN_NEW_SAMPLES = SAMPLE_RATE / 2; // 0.5 s
     private static final double STREAM_SPEECH_RMS_THRESHOLD = 280.0;
 
@@ -326,6 +327,7 @@ public final class VoiceRuntime {
         long lastPartialAt = 0L;
         int lastPartialSamples = 0;
         final AtomicBoolean partialQueued = new AtomicBoolean(false);
+        final AtomicLong adaptiveIntervalMs = new AtomicLong(STREAM_PARTIAL_INTERVAL_MS);
 
         try {
             short[] buf = new short[2048];
@@ -378,12 +380,13 @@ public final class VoiceRuntime {
                             && speechSeen
                             && !partialQueued.get()
                             && totalSamples - lastPartialSamples >= STREAM_MIN_NEW_SAMPLES
-                            && now - lastPartialAt >= STREAM_PARTIAL_INTERVAL_MS) {
+                            && now - lastPartialAt >= adaptiveIntervalMs.get()) {
                         lastPartialAt = now;
                         lastPartialSamples = totalSamples;
                         final float[] snapshot = flattenPcm(chunks, totalSamples);
                         partialQueued.set(true);
                         WORKER.execute(() -> {
+                            long pt0 = SystemClock.elapsedRealtime();
                             try {
                                 if (!sRecording.get() || sDiscard.get() || sSessionSeq.get() != sessionId) {
                                     return;
@@ -409,6 +412,10 @@ public final class VoiceRuntime {
                                 Log.w(TAG, "[s=" + sessionId + "] stream partial failed ("
                                         + formatSec(snapshot.length) + "s)", t);
                             } finally {
+                                long spent = SystemClock.elapsedRealtime() - pt0;
+                                long next = Math.max(STREAM_PARTIAL_INTERVAL_MS,
+                                        Math.min(STREAM_MAX_PARTIAL_INTERVAL_MS, spent * 2L));
+                                adaptiveIntervalMs.set(next);
                                 partialQueued.set(false);
                             }
                         });

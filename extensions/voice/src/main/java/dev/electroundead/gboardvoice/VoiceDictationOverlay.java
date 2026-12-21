@@ -25,6 +25,7 @@ public final class VoiceDictationOverlay {
     private static final String TAG_HINT = "gigaam_dictation_hint";
     private static final String TAG_STATUS = "gigaam_dictation_status";
     private static final String TAG_PREVIEW = "gigaam_dictation_preview";
+    private static final String TAG_PREVIEW_SCROLL = "gigaam_dictation_preview_scroll";
     private static final String TAG_LEVEL = "gigaam_dictation_level";
     private static final String TAG_PAUSE = "gigaam_dictation_pause";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -56,6 +57,10 @@ public final class VoiceDictationOverlay {
                     if (existingTitle instanceof TextView) ((TextView) existingTitle).setText(titleText);
                     View existingHint = existing.findViewWithTag(TAG_HINT);
                     if (existingHint instanceof TextView) ((TextView) existingHint).setText(hintText);
+                    View existingScroll = existing.findViewWithTag(TAG_PREVIEW_SCROLL);
+                    if (existingScroll != null) {
+                        existingScroll.setVisibility(streamMode ? View.VISIBLE : View.GONE);
+                    }
                     View existingPreview = existing.findViewWithTag(TAG_PREVIEW);
                     if (existingPreview instanceof TextView) {
                         ((TextView) existingPreview).setText("");
@@ -120,6 +125,16 @@ public final class VoiceDictationOverlay {
                 hintLp.topMargin = dp(ims, 8);
                 card.addView(hint, hintLp);
 
+                android.widget.ScrollView previewScroll = new android.widget.ScrollView(ims);
+                previewScroll.setTag(TAG_PREVIEW_SCROLL);
+                previewScroll.setFillViewport(false);
+                previewScroll.setVerticalScrollBarEnabled(true);
+                GradientDrawable previewBg = new GradientDrawable();
+                previewBg.setColor(previewBgColor);
+                previewBg.setCornerRadius(dp(ims, 14));
+                previewScroll.setBackground(previewBg);
+                previewScroll.setVisibility(streamMode ? View.VISIBLE : View.GONE);
+
                 TextView preview = new TextView(ims);
                 preview.setTag(TAG_PREVIEW);
                 preview.setText("");
@@ -127,19 +142,14 @@ public final class VoiceDictationOverlay {
                 preview.setHintTextColor(textSecondary);
                 preview.setTextColor(textPrimary);
                 preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-                preview.setMaxLines(4);
-                preview.setEllipsize(android.text.TextUtils.TruncateAt.START);
                 preview.setGravity(Gravity.START | Gravity.TOP);
                 preview.setPadding(dp(ims, 14), dp(ims, 10), dp(ims, 14), dp(ims, 10));
-                GradientDrawable previewBg = new GradientDrawable();
-                previewBg.setColor(previewBgColor);
-                previewBg.setCornerRadius(dp(ims, 14));
-                preview.setBackground(previewBg);
-                preview.setVisibility(streamMode ? View.VISIBLE : View.GONE);
+                previewScroll.addView(preview, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
                 LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(ims, 98));
                 previewLp.topMargin = dp(ims, 12);
-                card.addView(preview, previewLp);
+                card.addView(previewScroll, previewLp);
 
                 ProgressBar level = new ProgressBar(
                         ims, null, android.R.attr.progressBarStyleHorizontal);
@@ -219,7 +229,7 @@ public final class VoiceDictationOverlay {
                 cardLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
                 cardLp.leftMargin = dp(ims, 20);
                 cardLp.rightMargin = dp(ims, 20);
-                cardLp.bottomMargin = dp(ims, 16);
+                cardLp.bottomMargin = dp(ims, 32);
                 modal.addView(card, cardLp);
                 host.addView(modal, new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -294,11 +304,19 @@ public final class VoiceDictationOverlay {
                 if (!(decorView instanceof ViewGroup)) return;
                 View modal = ((ViewGroup) decorView).findViewWithTag(TAG_MODAL);
                 if (modal == null) return;
+                View scrollView = modal.findViewWithTag(TAG_PREVIEW_SCROLL);
+                if (scrollView != null) {
+                    scrollView.setVisibility(View.VISIBLE);
+                }
                 View preview = modal.findViewWithTag(TAG_PREVIEW);
                 if (preview instanceof TextView) {
                     TextView tv = (TextView) preview;
                     tv.setText(text == null ? "" : text);
                     tv.setVisibility(View.VISIBLE);
+                }
+                if (scrollView instanceof android.widget.ScrollView) {
+                    final android.widget.ScrollView sv = (android.widget.ScrollView) scrollView;
+                    sv.post(() -> sv.fullScroll(View.FOCUS_DOWN));
                 }
             } catch (Throwable ignored) {}
         });
