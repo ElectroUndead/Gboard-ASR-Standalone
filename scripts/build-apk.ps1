@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$BaseApk = 'C:\Users\ElectroUndead\Projects\gboard-voice-patches\build-cache\gboard-18.8.3-arm64-v8a.apk',
-    [string]$UpstreamMpp = 'C:\Users\ElectroUndead\Projects\gboard-voice-patches\build-cache\patches-4.25.1.mpp',
+    [string]$UpstreamMpp = 'C:\Users\ElectroUndead\Projects\gboard-voice-patches\build-cache\patches-4.26.0.mpp',
     [string]$OutApk = 'C:\Users\ElectroUndead\Desktop\Gboard-GigaAM\Gboard-18.8.3-Samsung-GigaAM-Dev-signed.apk',
     [string]$PackageName = 'gboardsamsung.com.google.android.inputmethod.latin',
     [int]$VersionCode = 176125100,

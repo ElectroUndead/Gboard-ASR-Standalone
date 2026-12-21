@@ -1,6 +1,6 @@
 # Gboard GigaAM-Dev & Cloud Voice (Morphe Patches)
 
-Чистый, лёгкий независимый Morphe-источник для Gboard (`arm64-v8a`), рассчитанный на установку поверх официального [vortexnode/GboardSamsung](https://github.com/vortexnode/GboardSamsung) (проверено на `v4.25.1` + `Gboard 18.8.3.1022711984-release-arm64-v8a`).
+Чистый, лёгкий независимый Morphe-источник для Gboard (`arm64-v8a`), рассчитанный на установку поверх официального [vortexnode/GboardSamsung](https://github.com/vortexnode/GboardSamsung) (проверено на `v4.26.0` + `Gboard 18.8.3.1022711984-release-arm64-v8a`).
 
 ## Подключение источника в Morphe Manager
 
