@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-22T20:20:00Z",
-  "description": "## v1.4.7 (2026-12-22)\n\n- **«Свернуть» button on dictation card now closes both dictation and keyboard:** tapping it cancels the active dictation session and hides the Gboard keyboard (`requestHideSelf(0)`).\n- Keeps legacy `LAUNCH_VOICE_IME [RD]` interception (`v1.4.5`) so stock «Initializing…» bar never appears.",
-  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.4.7/gboard-voice-patches-1.4.7.mpp",
+  "created_at": "2026-12-22T20:35:00Z",
+  "description": "## v1.4.8 (2026-12-22)\n\n- **Hide stock Gboard header (`keyboard_header_view_holder`) while the full dictation card is visible:** prevents Gboard's `Initializing… [⌄] [EN 🎤]` bar (including the `AccessoryInputModeManager: VOICE` path) from showing a duplicate Collapse button above our card, and restores the header cleanly on dismiss.\n- Keeps the single «Свернуть» button on our card that cancels dictation and hides the keyboard (`v1.4.7`).",
+  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.4.8/gboard-voice-patches-1.4.8.mpp",
   "signature_download_url": "",
-  "version": "1.4.7"
+  "version": "1.4.8"
 }
