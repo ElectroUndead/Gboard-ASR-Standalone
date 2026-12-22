@@ -528,12 +528,16 @@ public final class VoiceDictationOverlay {
                 if (modal == null) return;
                 View status = modal.findViewWithTag(TAG_STATUS);
                 if (status instanceof TextView) ((TextView) status).setText(text);
-                View pttHint = modal.findViewWithTag(TAG_PTT_HINT);
-                if (pttHint != null && text != null && text.startsWith("Распознаю")) {
-                    pttHint.setVisibility(View.GONE);
+                if (text != null && text.startsWith("Распознаю")) {
+                    View pttHint = modal.findViewWithTag(TAG_PTT_HINT);
+                    if (pttHint != null) {
+                        pttHint.setVisibility(View.GONE);
+                    }
                     View bar = modal.findViewWithTag(TAG_LEVEL);
                     if (bar instanceof ProgressBar) {
-                        ((ProgressBar) bar).setIndeterminate(true);
+                        ProgressBar pb = (ProgressBar) bar;
+                        pb.setIndeterminateTintList(ColorStateList.valueOf(0xFF5A9BFF));
+                        pb.setIndeterminate(true);
                     }
                 }
             } catch (Throwable ignored) {}

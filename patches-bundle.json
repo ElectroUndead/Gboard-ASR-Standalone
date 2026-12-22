@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-22T16:05:00Z",
-  "description": "## v1.4.1 (2026-12-22)\n\n- **Compact push-to-talk bar for spacebar hold:** holding the right half of the spacebar now opens a slim floating pill over the keyboard top strip (`Слушаю…`, live audio level bar, `Отпустите пробел`, and a 2-line streaming preview when Streaming mode is enabled) instead of the full modal card, keeping the keyboard visible. Releasing switches to `Распознаю…` with an indeterminate progress bar and auto-dismisses after insertion. Verified in both light and dark themes (modal and streaming modes); tapping the mic button keeps the full card with Pause/Done/Cancel.\n- **Experimental live streaming dictation:** opt-in mode in Voice Settings (modal stays the default), up to 5 minutes of continuous recording, overlap de-duplication with clipped-seam guard.\n- **Rebased onto GboardSamsung v4.26.0:** full compatibility with Liquid Glass + Keys Cafe, Emoji Kitchen Browse, Top Emoji Bar, cursor magnifier, and One UI 8 settings.",
-  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.4.1/gboard-voice-patches-1.4.1.mpp",
+  "created_at": "2026-12-22T16:27:00Z",
+  "description": "## v1.4.2 (2026-12-22)\n\n- **Animated progress bar during recognition in full modal:** fixed the frozen progress bar when tapping Done («Готово») in the full dictation card — the bar now switches to an animated indeterminate indicator during «Распознаю…» in both the full modal and the compact spacebar bar.\n- **Compact push-to-talk bar for spacebar hold:** slim floating pill over the keyboard top strip with live audio level, release hint, and 2-line streaming preview.\n- **Experimental live streaming dictation & GboardSamsung v4.26.0 compatibility.**",
+  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.4.2/gboard-voice-patches-1.4.2.mpp",
   "signature_download_url": "",
-  "version": "1.4.1"
+  "version": "1.4.2"
 }
