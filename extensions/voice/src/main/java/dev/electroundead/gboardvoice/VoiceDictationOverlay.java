@@ -28,7 +28,6 @@ public final class VoiceDictationOverlay {
     private static final String TAG_PREVIEW_SCROLL = "gigaam_dictation_preview_scroll";
     private static final String TAG_LEVEL = "gigaam_dictation_level";
     private static final String TAG_PAUSE = "gigaam_dictation_pause";
-    private static final String TAG_COLLAPSE = "gigaam_dictation_collapse";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private VoiceDictationOverlay() {}
@@ -122,25 +121,6 @@ public final class VoiceDictationOverlay {
                         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 statusLp.leftMargin = dp(ims, 8);
                 headerRow.addView(status, statusLp);
-
-                TextView collapseBtn = new TextView(ims);
-                collapseBtn.setTag(TAG_COLLAPSE);
-                collapseBtn.setText("Свернуть");
-                collapseBtn.setTextColor(textSecondary);
-                collapseBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-                collapseBtn.setTypeface(Typeface.DEFAULT_BOLD);
-                collapseBtn.setGravity(Gravity.CENTER);
-                collapseBtn.setClickable(true);
-                collapseBtn.setFocusable(false);
-                collapseBtn.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
-                GradientDrawable collapseBg = new GradientDrawable();
-                collapseBg.setColor(dark ? 0xFF282C35 : 0xFFEDF0F5);
-                collapseBg.setCornerRadius(dp(ims, 12));
-                collapseBtn.setBackground(collapseBg);
-                LinearLayout.LayoutParams collapseLp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                collapseLp.leftMargin = dp(ims, 8);
-                headerRow.addView(collapseBtn, collapseLp);
 
                 card.addView(headerRow, new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -254,23 +234,6 @@ public final class VoiceDictationOverlay {
                         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 cancelLp.topMargin = dp(ims, 2);
                 card.addView(cancel, cancelLp);
-
-                final boolean[] collapsed = new boolean[]{false};
-                collapseBtn.setOnClickListener(v -> {
-                    collapsed[0] = !collapsed[0];
-                    boolean isCollapsed = collapsed[0];
-                    collapseBtn.setText(isCollapsed ? "Развернуть" : "Свернуть");
-                    hint.setVisibility(isCollapsed ? View.GONE : View.VISIBLE);
-                    cancel.setVisibility(isCollapsed ? View.GONE : View.VISIBLE);
-                    if (streamMode) {
-                        previewScroll.setVisibility(isCollapsed ? View.GONE : View.VISIBLE);
-                    }
-                    card.setPadding(
-                            dp(ims, 16),
-                            dp(ims, isCollapsed ? 8 : 12),
-                            dp(ims, 16),
-                            dp(ims, isCollapsed ? 8 : 10));
-                });
 
                 FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -552,10 +515,7 @@ public final class VoiceDictationOverlay {
                 View modal = ((ViewGroup) decorView).findViewWithTag(TAG_MODAL);
                 if (modal == null) return;
                 View scrollView = modal.findViewWithTag(TAG_PREVIEW_SCROLL);
-                View collapseBtn = modal.findViewWithTag(TAG_COLLAPSE);
-                boolean isCollapsed = (collapseBtn instanceof TextView)
-                        && "Развернуть".contentEquals(((TextView) collapseBtn).getText());
-                if (scrollView != null && !isCollapsed) {
+                if (scrollView != null) {
                     scrollView.setVisibility(View.VISIBLE);
                 }
                 View preview = modal.findViewWithTag(TAG_PREVIEW);
