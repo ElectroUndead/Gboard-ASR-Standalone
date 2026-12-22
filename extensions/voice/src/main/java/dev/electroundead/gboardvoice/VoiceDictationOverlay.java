@@ -28,6 +28,7 @@ public final class VoiceDictationOverlay {
     private static final String TAG_PREVIEW_SCROLL = "gigaam_dictation_preview_scroll";
     private static final String TAG_LEVEL = "gigaam_dictation_level";
     private static final String TAG_PAUSE = "gigaam_dictation_pause";
+    private static final String TAG_COLLAPSE = "gigaam_dictation_collapse";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private VoiceDictationOverlay() {}
@@ -61,64 +62,98 @@ public final class VoiceDictationOverlay {
                     return;
                 }
 
-                String titleText = streamMode ? "Диктовка GigaAM · стрим (бета)" : "Диктовка GigaAM";
+                String titleText = streamMode ? "GigaAM · стрим" : "Диктовка GigaAM";
                 String hintText = streamMode
                         ? (localStreamSupported
-                                ? "Экспериментально: текст обновляется здесь во время речи, в поле вставится по «Готово»."
-                                : "Для облачного движка текст появится после нажатия «Готово».")
-                        : "Говорите. Когда закончите, нажмите «Готово» — текст вставится в поле.";
+                                ? "Текст обновляется во время речи, вставка по «Готово»."
+                                : "Для облачного движка текст появится после «Готово».")
+                        : "Говорите и нажмите «Готово» для вставки.";
 
                 boolean dark = isDark(ims);
                 int textPrimary = dark ? 0xFFF2F4F7 : 0xFF14161A;
                 int textSecondary = dark ? 0xFF9EA4B0 : 0xFF667085;
                 int cardColor = dark ? 0xFF1B1D21 : 0xFFFFFFFF;
+                int strokeColor = dark ? 0x555A9BFF : 0x3D5A9BFF;
                 int previewBgColor = dark ? 0xFF252830 : 0xFFF3F5F8;
                 int accent = 0xFF5A9BFF;
 
                 FrameLayout modal = new FrameLayout(ims);
                 modal.setTag(TAG_MODAL);
-                modal.setClickable(true);
-                modal.setBackgroundColor(dark ? 0xF516171A : 0xF5F2F3F6);
+                modal.setClickable(false);
+                modal.setFocusable(false);
+                modal.setElevation(dp(ims, 24));
 
                 LinearLayout card = new LinearLayout(ims);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setGravity(Gravity.CENTER_HORIZONTAL);
-                card.setPadding(dp(ims, 24), dp(ims, 24), dp(ims, 24), dp(ims, 20));
+                card.setClickable(true);
+                card.setElevation(dp(ims, 12));
+                card.setPadding(dp(ims, 16), dp(ims, 12), dp(ims, 16), dp(ims, 10));
                 GradientDrawable cardBg = new GradientDrawable();
                 cardBg.setColor(cardColor);
-                cardBg.setCornerRadius(dp(ims, 24));
+                cardBg.setCornerRadius(dp(ims, 20));
+                cardBg.setStroke(dp(ims, 1), strokeColor);
                 card.setBackground(cardBg);
+
+                LinearLayout headerRow = new LinearLayout(ims);
+                headerRow.setOrientation(LinearLayout.HORIZONTAL);
+                headerRow.setGravity(Gravity.CENTER_VERTICAL);
 
                 TextView title = new TextView(ims);
                 title.setTag(TAG_TITLE);
                 title.setText(titleText);
                 title.setTextColor(textPrimary);
-                title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+                title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
                 title.setTypeface(Typeface.DEFAULT_BOLD);
-                title.setGravity(Gravity.CENTER);
-                card.addView(title);
+                title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                title.setSingleLine(true);
+                title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                headerRow.addView(title, new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
                 TextView status = new TextView(ims);
                 status.setTag(TAG_STATUS);
                 status.setText("Слушаю… 0 с");
                 status.setTextColor(accent);
-                status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+                status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
                 status.setTypeface(Typeface.DEFAULT_BOLD);
-                status.setGravity(Gravity.CENTER);
+                status.setSingleLine(true);
                 LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                statusLp.topMargin = dp(ims, 10);
-                card.addView(status, statusLp);
+                statusLp.leftMargin = dp(ims, 8);
+                headerRow.addView(status, statusLp);
+
+                TextView collapseBtn = new TextView(ims);
+                collapseBtn.setTag(TAG_COLLAPSE);
+                collapseBtn.setText("Свернуть");
+                collapseBtn.setTextColor(textSecondary);
+                collapseBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                collapseBtn.setTypeface(Typeface.DEFAULT_BOLD);
+                collapseBtn.setGravity(Gravity.CENTER);
+                collapseBtn.setClickable(true);
+                collapseBtn.setFocusable(false);
+                collapseBtn.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
+                GradientDrawable collapseBg = new GradientDrawable();
+                collapseBg.setColor(dark ? 0xFF282C35 : 0xFFEDF0F5);
+                collapseBg.setCornerRadius(dp(ims, 12));
+                collapseBtn.setBackground(collapseBg);
+                LinearLayout.LayoutParams collapseLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                collapseLp.leftMargin = dp(ims, 8);
+                headerRow.addView(collapseBtn, collapseLp);
+
+                card.addView(headerRow, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
                 TextView hint = new TextView(ims);
                 hint.setTag(TAG_HINT);
                 hint.setText(hintText);
                 hint.setTextColor(textSecondary);
-                hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-                hint.setGravity(Gravity.CENTER);
+                hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                hint.setGravity(Gravity.START);
                 LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                hintLp.topMargin = dp(ims, 8);
+                hintLp.topMargin = dp(ims, 4);
                 card.addView(hint, hintLp);
 
                 android.widget.ScrollView previewScroll = new android.widget.ScrollView(ims);
@@ -127,7 +162,7 @@ public final class VoiceDictationOverlay {
                 previewScroll.setVerticalScrollBarEnabled(true);
                 GradientDrawable previewBg = new GradientDrawable();
                 previewBg.setColor(previewBgColor);
-                previewBg.setCornerRadius(dp(ims, 14));
+                previewBg.setCornerRadius(dp(ims, 12));
                 previewScroll.setBackground(previewBg);
                 previewScroll.setVisibility(streamMode ? View.VISIBLE : View.GONE);
 
@@ -137,14 +172,14 @@ public final class VoiceDictationOverlay {
                 preview.setHint(localStreamSupported ? "Предпросмотр появится здесь…" : "Ожидание завершения записи…");
                 preview.setHintTextColor(textSecondary);
                 preview.setTextColor(textPrimary);
-                preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
                 preview.setGravity(Gravity.START | Gravity.TOP);
-                preview.setPadding(dp(ims, 14), dp(ims, 10), dp(ims, 14), dp(ims, 10));
+                preview.setPadding(dp(ims, 10), dp(ims, 6), dp(ims, 10), dp(ims, 6));
                 previewScroll.addView(preview, new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
                 LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, dp(ims, 98));
-                previewLp.topMargin = dp(ims, 12);
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(ims, 62));
+                previewLp.topMargin = dp(ims, 6);
                 card.addView(previewScroll, previewLp);
 
                 ProgressBar level = new ProgressBar(
@@ -156,8 +191,8 @@ public final class VoiceDictationOverlay {
                 level.setProgressBackgroundTintList(ColorStateList.valueOf(
                         dark ? 0xFF2A2D33 : 0xFFE3E6EC));
                 LinearLayout.LayoutParams levelLp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, dp(ims, 10));
-                levelLp.topMargin = dp(ims, 14);
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(ims, 6));
+                levelLp.topMargin = dp(ims, 8);
                 card.addView(level, levelLp);
 
                 LinearLayout actions = new LinearLayout(ims);
@@ -168,67 +203,85 @@ public final class VoiceDictationOverlay {
                 pause.setTag(TAG_PAUSE);
                 pause.setText("Пауза");
                 pause.setTextColor(accent);
-                pause.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                pause.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
                 pause.setTypeface(Typeface.DEFAULT_BOLD);
                 pause.setGravity(Gravity.CENTER);
                 pause.setClickable(true);
                 pause.setFocusable(false);
                 GradientDrawable pauseBg = new GradientDrawable();
                 pauseBg.setColor(dark ? 0xFF2A3140 : 0xFFE7EEFF);
-                pauseBg.setCornerRadius(dp(ims, 18));
+                pauseBg.setCornerRadius(dp(ims, 14));
                 pause.setBackground(pauseBg);
                 pause.setOnClickListener(v -> VoiceRuntime.togglePauseFromOverlay());
                 LinearLayout.LayoutParams pauseLp = new LinearLayout.LayoutParams(
-                        0, dp(ims, 52), 1f);
+                        0, dp(ims, 40), 1f);
                 pauseLp.rightMargin = dp(ims, 8);
                 actions.addView(pause, pauseLp);
 
                 TextView done = new TextView(ims);
                 done.setText("Готово");
                 done.setTextColor(0xFFFFFFFF);
-                done.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                done.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
                 done.setTypeface(Typeface.DEFAULT_BOLD);
                 done.setGravity(Gravity.CENTER);
                 done.setClickable(true);
                 done.setFocusable(false);
                 GradientDrawable doneBg = new GradientDrawable();
                 doneBg.setColor(accent);
-                doneBg.setCornerRadius(dp(ims, 18));
+                doneBg.setCornerRadius(dp(ims, 14));
                 done.setBackground(doneBg);
                 done.setOnClickListener(v -> VoiceRuntime.stopDictationFromOverlay());
                 LinearLayout.LayoutParams doneLp = new LinearLayout.LayoutParams(
-                        0, dp(ims, 52), 1f);
+                        0, dp(ims, 40), 1f);
                 doneLp.leftMargin = dp(ims, 8);
                 actions.addView(done, doneLp);
 
                 LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                actionsLp.topMargin = dp(ims, 20);
+                actionsLp.topMargin = dp(ims, 10);
                 card.addView(actions, actionsLp);
 
                 TextView cancel = new TextView(ims);
                 cancel.setText("Отмена");
                 cancel.setTextColor(textSecondary);
-                cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
                 cancel.setGravity(Gravity.CENTER);
                 cancel.setClickable(true);
                 cancel.setFocusable(false);
-                cancel.setPadding(dp(ims, 12), dp(ims, 12), dp(ims, 12), dp(ims, 4));
+                cancel.setPadding(dp(ims, 12), dp(ims, 6), dp(ims, 12), dp(ims, 2));
                 cancel.setOnClickListener(v -> VoiceRuntime.cancelDictationFromOverlay());
                 LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                cancelLp.topMargin = dp(ims, 6);
+                cancelLp.topMargin = dp(ims, 2);
                 card.addView(cancel, cancelLp);
+
+                final boolean[] collapsed = new boolean[]{false};
+                collapseBtn.setOnClickListener(v -> {
+                    collapsed[0] = !collapsed[0];
+                    boolean isCollapsed = collapsed[0];
+                    collapseBtn.setText(isCollapsed ? "Развернуть" : "Свернуть");
+                    hint.setVisibility(isCollapsed ? View.GONE : View.VISIBLE);
+                    cancel.setVisibility(isCollapsed ? View.GONE : View.VISIBLE);
+                    if (streamMode) {
+                        previewScroll.setVisibility(isCollapsed ? View.GONE : View.VISIBLE);
+                    }
+                    card.setPadding(
+                            dp(ims, 16),
+                            dp(ims, isCollapsed ? 8 : 12),
+                            dp(ims, 16),
+                            dp(ims, isCollapsed ? 8 : 10));
+                });
 
                 FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
                 cardLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-                cardLp.leftMargin = dp(ims, 20);
-                cardLp.rightMargin = dp(ims, 20);
-                cardLp.bottomMargin = dp(ims, 32);
+                cardLp.leftMargin = dp(ims, 10);
+                cardLp.rightMargin = dp(ims, 10);
+                cardLp.bottomMargin = dp(ims, 8);
                 modal.addView(card, cardLp);
                 host.addView(modal, new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                modal.bringToFront();
             } catch (Throwable ignored) {}
         });
     }
@@ -499,7 +552,10 @@ public final class VoiceDictationOverlay {
                 View modal = ((ViewGroup) decorView).findViewWithTag(TAG_MODAL);
                 if (modal == null) return;
                 View scrollView = modal.findViewWithTag(TAG_PREVIEW_SCROLL);
-                if (scrollView != null) {
+                View collapseBtn = modal.findViewWithTag(TAG_COLLAPSE);
+                boolean isCollapsed = (collapseBtn instanceof TextView)
+                        && "Развернуть".contentEquals(((TextView) collapseBtn).getText());
+                if (scrollView != null && !isCollapsed) {
                     scrollView.setVisibility(View.VISIBLE);
                 }
                 View preview = modal.findViewWithTag(TAG_PREVIEW);
