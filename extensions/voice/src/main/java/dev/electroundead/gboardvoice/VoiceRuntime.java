@@ -229,12 +229,14 @@ public final class VoiceRuntime {
     public static void startFromSpacebar(Context ctx) {
         seedAppContext(ctx);
         if (!sRecording.get()) {
-            startRecording(ctx);
+            startRecording(ctx, true);
         }
     }
 
     public static void stopFromSpacebar() {
         if (sRecording.get()) {
+            InputMethodService ims = sImsRef.get();
+            if (ims != null) VoiceDictationOverlay.setStatus(ims, "Распознаю…");
             stopAndTranscribe(false, "spacebar_release");
         }
     }
@@ -249,6 +251,10 @@ public final class VoiceRuntime {
     }
 
     private static void startRecording(Context ctx) {
+        startRecording(ctx, false);
+    }
+
+    private static void startRecording(Context ctx, boolean pushToTalk) {
         if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             toast(ctx, "Нужен доступ к микрофону");
             launchSetup(ctx);
@@ -286,10 +292,11 @@ public final class VoiceRuntime {
         final long sessionId = sSessionSeq.incrementAndGet();
         sRecordStartedAt = System.currentTimeMillis();
         Log.i(TAG, "[s=" + sessionId + "] start mode=" + (streamMode ? "stream" : "modal")
+                + " ptt=" + pushToTalk
                 + " localStream=" + localStreamSupported + " provider=" + provider);
         final InputMethodService activeIms = sImsRef.get();
         if (activeIms != null) {
-            VoiceDictationOverlay.show(activeIms, streamMode, localStreamSupported);
+            VoiceDictationOverlay.show(activeIms, streamMode, localStreamSupported, pushToTalk);
         } else {
             toast(ctx, "Слушаю… (нажмите ещё раз для вставки)");
         }

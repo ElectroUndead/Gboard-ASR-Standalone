@@ -33,10 +33,14 @@ public final class VoiceDictationOverlay {
     private VoiceDictationOverlay() {}
 
     public static void show(InputMethodService ims) {
-        show(ims, false, true);
+        show(ims, false, true, false);
     }
 
     public static void show(InputMethodService ims, boolean streamMode, boolean localStreamSupported) {
+        show(ims, streamMode, localStreamSupported, false);
+    }
+
+    public static void show(InputMethodService ims, boolean streamMode, boolean localStreamSupported, boolean pushToTalk) {
         if (ims == null) return;
         MAIN.post(() -> {
             try {
@@ -45,32 +49,24 @@ public final class VoiceDictationOverlay {
                 View decorView = window.getWindow().getDecorView();
                 if (!(decorView instanceof ViewGroup)) return;
                 ViewGroup decor = (ViewGroup) decorView;
+                View existing = decor.findViewWithTag(TAG_MODAL);
+                if (existing != null && existing.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) existing.getParent()).removeView(existing);
+                }
+                FrameLayout host = findBestFrameHost(decor);
+                if (host == null) return;
+
+                if (pushToTalk) {
+                    showCompactPushToTalk(ims, host, streamMode && localStreamSupported);
+                    return;
+                }
+
                 String titleText = streamMode ? "Диктовка GigaAM · стрим (бета)" : "Диктовка GigaAM";
                 String hintText = streamMode
                         ? (localStreamSupported
                                 ? "Экспериментально: текст обновляется здесь во время речи, в поле вставится по «Готово»."
                                 : "Для облачного движка текст появится после нажатия «Готово».")
                         : "Говорите. Когда закончите, нажмите «Готово» — текст вставится в поле.";
-                View existing = decor.findViewWithTag(TAG_MODAL);
-                if (existing != null) {
-                    View existingTitle = existing.findViewWithTag(TAG_TITLE);
-                    if (existingTitle instanceof TextView) ((TextView) existingTitle).setText(titleText);
-                    View existingHint = existing.findViewWithTag(TAG_HINT);
-                    if (existingHint instanceof TextView) ((TextView) existingHint).setText(hintText);
-                    View existingScroll = existing.findViewWithTag(TAG_PREVIEW_SCROLL);
-                    if (existingScroll != null) {
-                        existingScroll.setVisibility(streamMode ? View.VISIBLE : View.GONE);
-                    }
-                    View existingPreview = existing.findViewWithTag(TAG_PREVIEW);
-                    if (existingPreview instanceof TextView) {
-                        ((TextView) existingPreview).setText("");
-                        existingPreview.setVisibility(streamMode ? View.VISIBLE : View.GONE);
-                    }
-                    setStatus(ims, "Слушаю… 0 с");
-                    return;
-                }
-                FrameLayout host = findBestFrameHost(decor);
-                if (host == null) return;
 
                 boolean dark = isDark(ims);
                 int textPrimary = dark ? 0xFFF2F4F7 : 0xFF14161A;
@@ -237,6 +233,204 @@ public final class VoiceDictationOverlay {
         });
     }
 
+
+    private static final String TAG_PTT_HINT = "gigaam_dictation_ptt_hint";
+
+    private static void showCompactPushToTalk(InputMethodService ims, FrameLayout host, boolean showStreamPreview) {
+        boolean dark = isDark(ims);
+        int textPrimary = dark ? 0xFFF2F4F7 : 0xFF14161A;
+        int textSecondary = dark ? 0xFF9EA4B0 : 0xFF667085;
+        int cardColor = dark ? 0xFF1F2229 : 0xFFFFFFFF;
+        int strokeColor = dark ? 0x665A9BFF : 0x4D5A9BFF;
+        int previewBgColor = dark ? 0xFF282C35 : 0xFFF3F5F8;
+        int accent = 0xFF5A9BFF;
+
+        FrameLayout container = new FrameLayout(ims);
+        container.setTag(TAG_MODAL);
+        container.setClickable(false);
+        container.setFocusable(false);
+
+        LinearLayout card = new LinearLayout(ims);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(ims, 14), dp(ims, 11), dp(ims, 14), dp(ims, 11));
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(cardColor);
+        cardBg.setCornerRadius(dp(ims, 18));
+        cardBg.setStroke(dp(ims, 1), strokeColor);
+        card.setBackground(cardBg);
+        card.setElevation(dp(ims, 6));
+
+        LinearLayout row = new LinearLayout(ims);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        View dot = new View(ims);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(accent);
+        dot.setBackground(dotBg);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(ims, 9), dp(ims, 9));
+        dotLp.rightMargin = dp(ims, 8);
+        row.addView(dot, dotLp);
+
+        TextView status = new TextView(ims);
+        status.setTag(TAG_STATUS);
+        status.setText("Слушаю… 0 с");
+        status.setTextColor(textPrimary);
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        status.setTypeface(Typeface.DEFAULT_BOLD);
+        status.setSingleLine(true);
+        row.addView(status, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        ProgressBar level = new ProgressBar(
+                ims, null, android.R.attr.progressBarStyleHorizontal);
+        level.setTag(TAG_LEVEL);
+        level.setMax(100);
+        level.setProgress(0);
+        level.setProgressTintList(ColorStateList.valueOf(accent));
+        level.setProgressBackgroundTintList(ColorStateList.valueOf(
+                dark ? 0xFF2D313B : 0xFFE3E6EC));
+        LinearLayout.LayoutParams levelLp = new LinearLayout.LayoutParams(0, dp(ims, 6), 1f);
+        levelLp.leftMargin = dp(ims, 12);
+        levelLp.rightMargin = dp(ims, 10);
+        row.addView(level, levelLp);
+
+        TextView hint = new TextView(ims);
+        hint.setTag(TAG_PTT_HINT);
+        hint.setText("Отпустите пробел");
+        hint.setTextColor(textSecondary);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        hint.setSingleLine(true);
+        row.addView(hint, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        card.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        if (showStreamPreview) {
+            android.widget.ScrollView previewScroll = new android.widget.ScrollView(ims);
+            previewScroll.setTag(TAG_PREVIEW_SCROLL);
+            previewScroll.setFillViewport(false);
+            previewScroll.setVerticalScrollBarEnabled(false);
+            GradientDrawable previewBg = new GradientDrawable();
+            previewBg.setColor(previewBgColor);
+            previewBg.setCornerRadius(dp(ims, 10));
+            previewScroll.setBackground(previewBg);
+            previewScroll.setVisibility(View.GONE);
+
+            TextView preview = new TextView(ims);
+            preview.setTag(TAG_PREVIEW);
+            preview.setText("");
+            preview.setTextColor(textPrimary);
+            preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            preview.setGravity(Gravity.START | Gravity.TOP);
+            preview.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
+            previewScroll.addView(preview, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(ims, 44));
+            previewLp.topMargin = dp(ims, 6);
+            card.addView(previewScroll, previewLp);
+        }
+
+        int keyboardTopInHost = findKeyboardTopInHost(ims, host);
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        cardLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        cardLp.leftMargin = dp(ims, 10);
+        cardLp.rightMargin = dp(ims, 10);
+        cardLp.topMargin = keyboardTopInHost + dp(ims, 4);
+        container.addView(card, cardLp);
+
+        FrameLayout.LayoutParams containerLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+        host.addView(container, containerLp);
+    }
+
+    private static int findKeyboardTopInHost(InputMethodService ims, FrameLayout host) {
+        int[] hostLoc = new int[2];
+        host.getLocationOnScreen(hostLoc);
+        int hostHeight = host.getHeight();
+
+        // Search for Gboard's keyboard header / area view to anchor right over its top strip.
+        int best = findNamedViewTop(host, hostLoc[1], hostHeight, new String[]{
+                "keyboard_header_view_holder",
+                "keyboard_area",
+                "keyboard_holder",
+                "key_pos_header_voice",
+                "key_pos_header_access_points_menu"
+        });
+        if (best >= 0) return best;
+
+        // Fallback: smallest top of any shown SoftKeyView (id starting with key_pos_) minus header height.
+        int minKeyTop = findMinPrefixViewTop(host, hostLoc[1], hostHeight, "key_pos_");
+        if (minKeyTop >= 0) {
+            return Math.max(0, minKeyTop - dp(ims, 48));
+        }
+
+        // Last-resort fallback: place near bottom above typical keyboard height.
+        return Math.max(0, hostHeight - dp(ims, 290));
+    }
+
+    private static int findNamedViewTop(View root, int hostTopOnScreen, int hostHeight, String[] names) {
+        if (root == null || !root.isShown() || root.getHeight() <= 0) return -1;
+        int id = root.getId();
+        if (id != View.NO_ID) {
+            try {
+                String entry = root.getResources().getResourceEntryName(id);
+                for (String n : names) {
+                    if (n.equals(entry)) {
+                        int[] loc = new int[2];
+                        root.getLocationOnScreen(loc);
+                        int rel = loc[1] - hostTopOnScreen;
+                        if (rel > dp(root.getContext(), 40) && rel < hostHeight - dp(root.getContext(), 40)) {
+                            return rel;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) root;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                int found = findNamedViewTop(vg.getChildAt(i), hostTopOnScreen, hostHeight, names);
+                if (found >= 0) return found;
+            }
+        }
+        return -1;
+    }
+
+    private static int findMinPrefixViewTop(View root, int hostTopOnScreen, int hostHeight, String prefix) {
+        if (root == null || !root.isShown() || root.getHeight() <= 0) return -1;
+        int best = -1;
+        int id = root.getId();
+        if (id != View.NO_ID) {
+            try {
+                String entry = root.getResources().getResourceEntryName(id);
+                if (entry != null && entry.startsWith(prefix)) {
+                    int[] loc = new int[2];
+                    root.getLocationOnScreen(loc);
+                    int rel = loc[1] - hostTopOnScreen;
+                    if (rel > dp(root.getContext(), 40) && rel < hostHeight - dp(root.getContext(), 20)) {
+                        best = rel;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) root;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                int childTop = findMinPrefixViewTop(vg.getChildAt(i), hostTopOnScreen, hostHeight, prefix);
+                if (childTop >= 0 && (best < 0 || childTop < best)) {
+                    best = childTop;
+                }
+            }
+        }
+        return best;
+    }
+
     public static void updateLevel(InputMethodService ims, int level, long elapsedMs) {
         if (ims == null) return;
         MAIN.post(() -> {
@@ -334,6 +528,14 @@ public final class VoiceDictationOverlay {
                 if (modal == null) return;
                 View status = modal.findViewWithTag(TAG_STATUS);
                 if (status instanceof TextView) ((TextView) status).setText(text);
+                View pttHint = modal.findViewWithTag(TAG_PTT_HINT);
+                if (pttHint != null && text != null && text.startsWith("Распознаю")) {
+                    pttHint.setVisibility(View.GONE);
+                    View bar = modal.findViewWithTag(TAG_LEVEL);
+                    if (bar instanceof ProgressBar) {
+                        ((ProgressBar) bar).setIndeterminate(true);
+                    }
+                }
             } catch (Throwable ignored) {}
         });
     }
