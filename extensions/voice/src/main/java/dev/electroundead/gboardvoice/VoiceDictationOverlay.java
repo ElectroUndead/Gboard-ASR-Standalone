@@ -122,6 +122,30 @@ public final class VoiceDictationOverlay {
                 statusLp.leftMargin = dp(ims, 8);
                 headerRow.addView(status, statusLp);
 
+                TextView collapseBtn = new TextView(ims);
+                collapseBtn.setText("Свернуть");
+                collapseBtn.setTextColor(textSecondary);
+                collapseBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                collapseBtn.setTypeface(Typeface.DEFAULT_BOLD);
+                collapseBtn.setGravity(Gravity.CENTER);
+                collapseBtn.setClickable(true);
+                collapseBtn.setFocusable(false);
+                collapseBtn.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
+                GradientDrawable collapseBg = new GradientDrawable();
+                collapseBg.setColor(dark ? 0xFF282C35 : 0xFFEDF0F5);
+                collapseBg.setCornerRadius(dp(ims, 12));
+                collapseBtn.setBackground(collapseBg);
+                collapseBtn.setOnClickListener(v -> {
+                    VoiceRuntime.cancelDictationFromOverlay();
+                    try {
+                        ims.requestHideSelf(0);
+                    } catch (Throwable ignored) {}
+                });
+                LinearLayout.LayoutParams collapseLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                collapseLp.leftMargin = dp(ims, 8);
+                headerRow.addView(collapseBtn, collapseLp);
+
                 card.addView(headerRow, new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
