@@ -52,6 +52,26 @@ internal val voiceDictationHookPatch = bytecodePatch(
         val voiceInputManager = findClassByLogTag(
             "com/google/android/apps/inputmethod/libs/voiceime/VoiceInputManager",
         )
+        val startVoiceInput = voiceInputManager.methods.firstOrNull { method ->
+            method.returnType == "V" &&
+                method.implementation?.instructions?.any {
+                    it.isReference("startVoiceInput() : %s : %s")
+                } == true
+        }
+        if (startVoiceInput != null) {
+            checkLocalRegisters(startVoiceInput)
+            startVoiceInput.addInstructionsWithLabels(
+                0,
+                """
+                    invoke-static {}, ${VoiceConstants.ON_VOICE_BUTTON}
+                    move-result v0
+                    if-eqz v0, :gigaam_stock_start_voice_input
+                    return-void
+                    :gigaam_stock_start_voice_input
+                    nop
+                """.trimIndent(),
+            )
+        }
         val stopListening = voiceInputManager.findMethodWithString(
             "Cannot stop when UI is closed or Mic is not listening",
             parameterCount = 1,
