@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-22T18:10:00Z",
-  "description": "## v1.4.4 (2026-12-22)\n\n- **Block stock voice toolbar when Enhanced Voice Typing is disabled:** intercepted `VoiceInputManager.startVoiceInput` before Gboard opens its stock «Инициализация…» bar, `RU` badge, or floating pill.\n- **No full-screen dimming & collapsible dictation card:** transparent backdrop, keyboard-height card, and «Свернуть / Развернуть» toggle.",
-  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.4.4/gboard-voice-patches-1.4.4.mpp",
+  "created_at": "2026-12-22T18:20:00Z",
+  "description": "## v1.4.5 (2026-12-22)\n\n- **Intercept legacy `LAUNCH_VOICE_IME [RD]` before stock UI opens:** hooked `VoiceImeExtension$4.consumeEvent` so tapping the mic with Enhanced Voice Typing disabled never opens Gboard's stock «Initializing…» header, pulsing mic icon, `EN/RU` badge, or onboarding tooltips.\n- Includes transparent collapsible dictation card (`v1.4.3`).",
+  "download_url": "https://github.com/ElectroUndead/gboard-voice-patches/releases/download/v1.4.5/gboard-voice-patches-1.4.5.mpp",
   "signature_download_url": "",
-  "version": "1.4.4"
+  "version": "1.4.5"
 }

@@ -336,6 +336,45 @@ internal val voiceDictationHookPatch = bytecodePatch(
             }
         }
 
+        // Legacy / Regular Dictation ([RD]) mic button handler used when Enhanced Voice Typing is OFF.
+        val legacyLaunchClass = mutableClassDefByOrNull { classDef ->
+            classDef.methods.any { method ->
+                method.returnType == "Z" &&
+                    method.implementation?.instructions?.any {
+                        it.isReference("consuming LAUNCH_VOICE_IME [RD]")
+                    } == true
+            }
+        }
+        val legacyLaunchMethod = legacyLaunchClass?.methods?.firstOrNull { method ->
+            method.returnType == "Z" &&
+                method.implementation?.instructions?.any {
+                    it.isReference("consuming LAUNCH_VOICE_IME [RD]")
+                } == true
+        }
+        if (legacyLaunchMethod != null) {
+            val legacyInsns = legacyLaunchMethod.implementation?.instructions.orEmpty()
+            val legacyLogIdx = legacyInsns.indexOfFirst {
+                it.isReference("consuming LAUNCH_VOICE_IME [RD]")
+            }
+            if (legacyLogIdx >= 0) {
+                val insertIdx = legacyLogIdx + 2
+                legacyLaunchMethod.addInstructionsWithLabels(
+                    insertIdx,
+                    """
+                        invoke-static {}, ${VoiceConstants.ON_VOICE_BUTTON}
+                        move-result v0
+                        if-eqz v0, :gigaam_rd_stock_voice_launch
+                        const/4 v0, 1
+                        return v0
+                    """.trimIndent(),
+                    ExternalLabel(
+                        "gigaam_rd_stock_voice_launch",
+                        legacyLaunchMethod.getInstruction(insertIdx),
+                    ),
+                )
+            }
+        }
+
         val imsClass = findGoogleInputMethodServiceClass()
         val onStartInputView = imsClass.methods.first {
             it.name == "onStartInputView" &&
