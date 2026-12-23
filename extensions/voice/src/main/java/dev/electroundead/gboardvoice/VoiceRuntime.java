@@ -212,9 +212,28 @@ public final class VoiceRuntime {
         return !sSmartDictationIntercept.get();
     }
 
+    // Gboard binds collapse_keyboard to this shared header slot in voice mode.
+    private static boolean hitsVoiceCollapse(View view, MotionEvent event) {
+        if (view == null) return false;
+        int id = view.getResources().getIdentifier("key_pos_header_end_extra_key", "id",
+                view.getContext().getPackageName());
+        View key = id == 0 ? null : view.getRootView().findViewById(id);
+        if (key == null || !key.isShown() || !key.isEnabled()) return false;
+        int[] xy = new int[2];
+        key.getLocationOnScreen(xy);
+        float x = event.getRawX() - xy[0], y = event.getRawY() - xy[1];
+        return x >= 0 && x < key.getWidth() && y >= 0 && y < key.getHeight();
+    }
+
     public static boolean onSoftKeyboardTouch(View view, MotionEvent event) {
         if (view != null) seedAppContext(view.getContext());
         if (sRecording.get() && event != null && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            InputMethodService ims = sImsRef.get();
+            if (ims != null && hitsVoiceCollapse(view, event)) {
+                stopAndTranscribe(true, "voice_header_collapse");
+                ims.requestHideSelf(0);
+                return true;
+            }
             // Avoid cancelling on the very first touch that started recording (<350 ms)
             if (System.currentTimeMillis() - sRecordStartedAt > 350L) {
                 stopAndTranscribe(false, "keyboard_touch");

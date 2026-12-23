@@ -29,7 +29,6 @@ public final class VoiceDictationOverlay {
     private static final String TAG_LEVEL = "gigaam_dictation_level";
     private static final String TAG_PAUSE = "gigaam_dictation_pause";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static java.lang.ref.WeakReference<View> hiddenHeaderRef = null;
 
     private VoiceDictationOverlay() {}
 
@@ -122,30 +121,6 @@ public final class VoiceDictationOverlay {
                         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 statusLp.leftMargin = dp(ims, 8);
                 headerRow.addView(status, statusLp);
-
-                TextView collapseBtn = new TextView(ims);
-                collapseBtn.setText("Свернуть");
-                collapseBtn.setTextColor(textSecondary);
-                collapseBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-                collapseBtn.setTypeface(Typeface.DEFAULT_BOLD);
-                collapseBtn.setGravity(Gravity.CENTER);
-                collapseBtn.setClickable(true);
-                collapseBtn.setFocusable(false);
-                collapseBtn.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
-                GradientDrawable collapseBg = new GradientDrawable();
-                collapseBg.setColor(dark ? 0xFF282C35 : 0xFFEDF0F5);
-                collapseBg.setCornerRadius(dp(ims, 12));
-                collapseBtn.setBackground(collapseBg);
-                collapseBtn.setOnClickListener(v -> {
-                    VoiceRuntime.cancelDictationFromOverlay();
-                    try {
-                        ims.requestHideSelf(0);
-                    } catch (Throwable ignored) {}
-                });
-                LinearLayout.LayoutParams collapseLp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                collapseLp.leftMargin = dp(ims, 8);
-                headerRow.addView(collapseBtn, collapseLp);
 
                 card.addView(headerRow, new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -270,7 +245,6 @@ public final class VoiceDictationOverlay {
                 host.addView(modal, new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
                 modal.bringToFront();
-                hideStockHeader(decor);
             } catch (Throwable ignored) {}
         });
     }
@@ -598,49 +572,8 @@ public final class VoiceDictationOverlay {
                 if (modal != null && modal.getParent() instanceof ViewGroup) {
                     ((ViewGroup) modal.getParent()).removeView(modal);
                 }
-                restoreStockHeader();
             } catch (Throwable ignored) {}
         });
-    }
-
-    private static void hideStockHeader(ViewGroup root) {
-        restoreStockHeader();
-        View header = findViewByResourceName(root, "keyboard_header_view_holder");
-        if (header != null && header.getVisibility() == View.VISIBLE) {
-            header.setVisibility(View.INVISIBLE);
-            hiddenHeaderRef = new java.lang.ref.WeakReference<>(header);
-        }
-    }
-
-    private static void restoreStockHeader() {
-        java.lang.ref.WeakReference<View> ref = hiddenHeaderRef;
-        hiddenHeaderRef = null;
-        if (ref != null) {
-            View header = ref.get();
-            if (header != null) {
-                header.setVisibility(View.VISIBLE);
-            }
-        }
-    }
-
-    private static View findViewByResourceName(View root, String name) {
-        if (root == null) return null;
-        int id = root.getId();
-        if (id != View.NO_ID) {
-            try {
-                if (name.equals(root.getResources().getResourceEntryName(id))) {
-                    return root;
-                }
-            } catch (Throwable ignored) {}
-        }
-        if (root instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) root;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                View found = findViewByResourceName(vg.getChildAt(i), name);
-                if (found != null) return found;
-            }
-        }
-        return null;
     }
 
     private static FrameLayout findBestFrameHost(ViewGroup root) {
