@@ -124,7 +124,10 @@ public final class VoiceRuntime {
 
     public static void onInputWindowHidden() {
         if (sRecording.get()) {
-            stopAndTranscribe(true, "window_hidden");
+            // Keyboard hidden by app (e.g. scrolling chat in Telegram):
+            // finalize and keep the spoken text instead of discarding it.
+            // Explicit Collapse (⌄) and Cancel buttons already stop with discard=true before hiding.
+            stopAndTranscribe(false, "window_hidden");
         }
     }
 
@@ -646,18 +649,22 @@ public final class VoiceRuntime {
 
     private static void commitTextToEditor(long sessionId, String rawText) {
         MAIN.post(() -> {
+            String trimmed = rawText.trim();
+            if (trimmed.isEmpty()) return;
+
             InputMethodService ims = sImsRef.get();
             if (ims == null) {
                 Log.w(TAG, "[s=" + sessionId + "] commit skipped: no active IMS");
+                copyToClipboardFallback(getAppContext(), trimmed, true);
                 return;
             }
             InputConnection ic = ims.getCurrentInputConnection();
             if (ic == null) {
                 Log.w(TAG, "[s=" + sessionId + "] commit skipped: no InputConnection");
+                VoiceDictationOverlay.dismiss(ims);
+                copyToClipboardFallback(ims, trimmed, true);
                 return;
             }
-            String trimmed = rawText.trim();
-            if (trimmed.isEmpty()) return;
 
             long now = System.currentTimeMillis();
             if (trimmed.equalsIgnoreCase(sLastCommittedText) && (now - sLastCommitAt) < 2500L) {
@@ -683,21 +690,32 @@ public final class VoiceRuntime {
             }
             boolean committed = ic.commitText(out, 1);
             Log.i(TAG, "[s=" + sessionId + "] commitText ok=" + committed + " chars=" + out.length());
+            VoiceDictationOverlay.dismiss(ims);
+            if (!committed) {
+                copyToClipboardFallback(ims, trimmed, true);
+                return;
+            }
             sLastCommittedText = trimmed;
             sLastCommitAt = now;
-            VoiceDictationOverlay.dismiss(ims);
             VoiceSettings.addHistoryEntry(ims, trimmed);
             if (VoiceSettings.isCopyToClipboard(ims)) {
-                try {
-                    ClipboardManager cm = (ClipboardManager) ims.getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (cm != null) {
-                        cm.setPrimaryClip(ClipData.newPlainText("GigaAM", trimmed));
-                    }
-                } catch (Throwable t) {
-                    Log.w(TAG, "Clipboard copy failed", t);
-                }
+                copyToClipboardFallback(ims, trimmed, false);
             }
         });
+    }
+
+    private static void copyToClipboardFallback(Context ctx, String trimmed, boolean notify) {
+        if (ctx == null) return;
+        if (notify) VoiceSettings.addHistoryEntry(ctx, trimmed);
+        try {
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("GigaAM", trimmed));
+                if (notify) toast(ctx, "Клавиатура скрыта — текст скопирован в буфер");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Clipboard copy failed", t);
+        }
     }
 
     private static void launchSetup(Context ctx) {
