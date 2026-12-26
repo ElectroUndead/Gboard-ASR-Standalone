@@ -22,7 +22,6 @@ internal val voiceSpacebarHookPatch = bytecodePatch(
     description = "Hook SoftKeyView and KeyboardViewHolder for the standalone GigaAM spacebar options.",
 ) {
     compatibleWith(VoiceConstants.STOCK)
-    compatibleWith(VoiceConstants.PATCHED)
     dependsOn(voiceExtensionCarrierPatch)
 
     finalize {

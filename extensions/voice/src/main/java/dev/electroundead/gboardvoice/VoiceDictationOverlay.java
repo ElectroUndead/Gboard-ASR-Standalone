@@ -61,7 +61,20 @@ public final class VoiceDictationOverlay {
                     return;
                 }
 
-                String titleText = streamMode ? "GigaAM · стрим" : "Диктовка GigaAM";
+                String provider = VoiceSettings.getProvider(ims);
+                String engineName;
+                if (VoiceSettings.PROVIDER_ELEVENLABS.equals(provider)) {
+                    engineName = "ElevenLabs";
+                } else if (VoiceSettings.PROVIDER_DEEPGRAM.equals(provider)) {
+                    engineName = "Deepgram";
+                } else if (VoiceSettings.PROVIDER_GROQ.equals(provider)) {
+                    engineName = "Groq Whisper";
+                } else {
+                    engineName = "GigaAM";
+                }
+                String titleText = streamMode
+                        ? (engineName + " \u00b7 \u0441\u0442\u0440\u0438\u043c")
+                        : ("\u0414\u0438\u043a\u0442\u043e\u0432\u043a\u0430 " + engineName);
                 String hintText = streamMode
                         ? (localStreamSupported
                                 ? "Текст обновляется во время речи, вставка по «Готово»."

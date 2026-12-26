@@ -228,8 +228,78 @@ public final class VoiceRuntime {
         return x >= 0 && x < key.getWidth() && y >= 0 && y < key.getHeight();
     }
 
+    private static final android.os.Handler sGigaTileHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static volatile boolean sGigaTileLongPressConsumed = false;
+    private static volatile boolean sGigaTileTracking = false;
+    private static volatile boolean sGigaTileDispatchingCancel = false;
+    private static float sGigaTileDownX = 0f;
+    private static float sGigaTileDownY = 0f;
+    private static java.lang.ref.WeakReference<View> sGigaTileHostRef = new java.lang.ref.WeakReference<>(null);
+    private static final Runnable sGigaTileLongPressTask = () -> {
+        if (!sGigaTileTracking) return;
+        sGigaTileTracking = false;
+        sGigaTileLongPressConsumed = true;
+        View host = sGigaTileHostRef.get();
+        if (host != null) {
+            try {
+                host.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                long now = android.os.SystemClock.uptimeMillis();
+                MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, sGigaTileDownX, sGigaTileDownY, 0);
+                sGigaTileDispatchingCancel = true;
+                try {
+                    host.dispatchTouchEvent(cancel);
+                } finally {
+                    sGigaTileDispatchingCancel = false;
+                    cancel.recycle();
+                }
+            } catch (Throwable ignored) {}
+            openQuickMenu(host.getContext());
+        }
+    };
+
+    private static void openQuickMenu(Context ctx) {
+        if (ctx == null) return;
+        try {
+            android.content.Intent intent = new android.content.Intent(ctx, VoiceSettingsActivity.class);
+            intent.putExtra("quick_menu", true);
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean hitsGigaTile(View root, MotionEvent event) {
+        if (root == null || event == null) return false;
+        int[] rootLoc = new int[2];
+        root.getLocationOnScreen(rootLoc);
+        float rx = rootLoc[0] + event.getX();
+        float ry = rootLoc[1] + event.getY();
+        return findGigaTileAt(root, rx, ry);
+    }
+
+    private static boolean findGigaTileAt(View v, float rx, float ry) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return false;
+        int[] loc = new int[2];
+        v.getLocationOnScreen(loc);
+        if (rx < loc[0] || rx > loc[0] + v.getWidth() || ry < loc[1] || ry > loc[1] + v.getHeight()) {
+            return false;
+        }
+        CharSequence cd = v.getContentDescription();
+        if (cd != null && "GigaAM".contentEquals(cd)) return true;
+        if (v instanceof android.widget.TextView tv) {
+            CharSequence t = tv.getText();
+            if (t != null && "GigaAM".contentEquals(t)) return true;
+        }
+        if (v instanceof android.view.ViewGroup vg) {
+            for (int i = vg.getChildCount() - 1; i >= 0; i--) {
+                if (findGigaTileAt(vg.getChildAt(i), rx, ry)) return true;
+            }
+        }
+        return false;
+    }
+
     public static boolean onSoftKeyboardTouch(View view, MotionEvent event) {
         if (view != null) seedAppContext(view.getContext());
+        if (sGigaTileDispatchingCancel) return false;
         if (sRecording.get() && event != null && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
             InputMethodService ims = sImsRef.get();
             if (ims != null && hitsVoiceCollapse(view, event)) {
@@ -237,10 +307,40 @@ public final class VoiceRuntime {
                 ims.requestHideSelf(0);
                 return true;
             }
-            // Avoid cancelling on the very first touch that started recording (<350 ms)
             if (System.currentTimeMillis() - sRecordStartedAt > 350L) {
                 stopAndTranscribe(false, "keyboard_touch");
                 return true;
+            }
+        }
+        if (!sRecording.get() && view != null && event != null) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                sGigaTileLongPressConsumed = false;
+                sGigaTileHandler.removeCallbacks(sGigaTileLongPressTask);
+                if (hitsGigaTile(view, event)) {
+                    sGigaTileTracking = true;
+                    sGigaTileDownX = event.getX();
+                    sGigaTileDownY = event.getY();
+                    sGigaTileHostRef = new java.lang.ref.WeakReference<>(view);
+                    sGigaTileHandler.postDelayed(sGigaTileLongPressTask, 500L);
+                } else {
+                    sGigaTileTracking = false;
+                }
+            } else if (action == MotionEvent.ACTION_MOVE && sGigaTileTracking) {
+                int slop = android.view.ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
+                float dx = event.getX() - sGigaTileDownX;
+                float dy = event.getY() - sGigaTileDownY;
+                if (dx * dx + dy * dy > slop * slop) {
+                    sGigaTileTracking = false;
+                    sGigaTileHandler.removeCallbacks(sGigaTileLongPressTask);
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                sGigaTileTracking = false;
+                sGigaTileHandler.removeCallbacks(sGigaTileLongPressTask);
+                if (sGigaTileLongPressConsumed) {
+                    sGigaTileLongPressConsumed = false;
+                    return true;
+                }
             }
         }
         return false;
