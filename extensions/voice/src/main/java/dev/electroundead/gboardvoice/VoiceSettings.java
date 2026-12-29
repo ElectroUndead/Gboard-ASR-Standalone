@@ -22,6 +22,8 @@ public final class VoiceSettings {
     public static final String VARIANT_MULTI_V2_Q4 = "multi_v2_q4";
     public static final String VARIANT_MULTI_V2_Q8 = "multi_v2_q8";
     public static final String TINYASR_PACK_DEFAULT = "en-ru-uk";
+    public static final String TINYASR_LANG_AUTO_VOICE = "auto_voice";
+    public static final String TINYASR_LANG_AUTO_LAYOUT = "auto";
     public static final String GIGAAM_MULTI_LANG_AUTO = "auto";
 
     public static final String DICTATION_MODE_MODAL = "modal";
@@ -112,12 +114,41 @@ public final class VoiceSettings {
     }
 
     public static String getTinyAsrLanguage(Context ctx) {
-        return prefs(ctx).getString(KEY_TINYASR_LANGUAGE, "ru");
+        String lang = prefs(ctx).getString(KEY_TINYASR_LANGUAGE, TINYASR_LANG_AUTO_VOICE);
+        return (lang == null || lang.trim().isEmpty()) ? TINYASR_LANG_AUTO_VOICE : lang.trim();
     }
 
     public static void setTinyAsrLanguage(Context ctx, String lang) {
-        String normalized = (lang == null || lang.trim().isEmpty()) ? "ru" : lang.trim();
+        String normalized = (lang == null || lang.trim().isEmpty()) ? TINYASR_LANG_AUTO_VOICE : lang.trim();
         prefs(ctx).edit().putString(KEY_TINYASR_LANGUAGE, normalized).apply();
+    }
+
+    public static boolean isTinyAsrAutoVoice(Context ctx) {
+        return TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(getTinyAsrLanguage(ctx));
+    }
+
+    public static boolean isTinyAsrAutoLayout(Context ctx) {
+        return TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(getTinyAsrLanguage(ctx));
+    }
+
+    public static String formatTinyAsrLangShort(String lang) {
+        if (TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(lang)) {
+            return "Авто·голос";
+        }
+        if (TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(lang)) {
+            return "Авто·раскл.";
+        }
+        return (lang == null || lang.trim().isEmpty()) ? "RU" : lang.trim().toUpperCase(java.util.Locale.US);
+    }
+
+    public static String formatTinyAsrLangFull(String lang) {
+        if (TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(lang)) {
+            return "Авто (по голосу · TinyLID)";
+        }
+        if (TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(lang)) {
+            return "Авто (по раскладке)";
+        }
+        return (lang == null || lang.trim().isEmpty()) ? "RU" : lang.trim().toUpperCase(java.util.Locale.US);
     }
 
     public static String getDictationMode(Context ctx) {

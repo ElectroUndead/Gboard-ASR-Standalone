@@ -83,6 +83,16 @@ public final class VoicePanelConfig {
             HEIGHT_COMPACT, HEIGHT_STANDARD, HEIGHT_TALL
     };
 
+    // Recording indicator style (synchronized with SwiftKey Reborn)
+    public static final String INDICATOR_CAPSULE = "capsule";
+    public static final String INDICATOR_MINIMAL = "minimal";
+    public static final String INDICATOR_AURORA = "aurora";
+    public static final String INDICATOR_BUTTON = "button";
+
+    public static final String[] INDICATOR_IDS = {
+            INDICATOR_CAPSULE, INDICATOR_MINIMAL, INDICATOR_AURORA, INDICATOR_BUTTON
+    };
+
     // Pause position
     public static final String PAUSE_POS_LEFT = "left";
     public static final String PAUSE_POS_CENTER = "center";
@@ -182,6 +192,7 @@ public final class VoicePanelConfig {
     public boolean showToolsRow = true;
     public String pausePosition = PAUSE_POS_RIGHT;
     public String pauseSize = PAUSE_SIZE_M;
+    public String indicatorStyle = INDICATOR_CAPSULE;
     public String surfaceStyle = SURFACE_CARD;
     public String accentColor = ACCENT_THEME;
     public final List<String> row1 = new ArrayList<>();
@@ -218,6 +229,7 @@ public final class VoicePanelConfig {
             showToolsRow = false;
             pausePosition = PAUSE_POS_CENTER;
             pauseSize = PAUSE_SIZE_M;
+            indicatorStyle = INDICATOR_AURORA;
             surfaceStyle = SURFACE_CAPSULE;
             accentColor = ACCENT_THEME;
             row2.addAll(Arrays.asList(ACTION_CANCEL, ACTION_DONE));
@@ -235,6 +247,7 @@ public final class VoicePanelConfig {
             showToolsRow = true;
             pausePosition = PAUSE_POS_RIGHT;
             pauseSize = PAUSE_SIZE_M;
+            indicatorStyle = INDICATOR_MINIMAL;
             surfaceStyle = SURFACE_CARD;
             accentColor = ACCENT_BLUE;
             row1.addAll(Arrays.asList(
@@ -254,7 +267,8 @@ public final class VoicePanelConfig {
             showTimer = true;
             showToolsRow = true;
             pausePosition = PAUSE_POS_RIGHT;
-            pauseSize = PAUSE_SIZE_L;
+            pauseSize = PAUSE_SIZE_M;
+            indicatorStyle = INDICATOR_CAPSULE;
             surfaceStyle = SURFACE_GLASS;
             accentColor = ACCENT_EMERALD;
             row1.addAll(Arrays.asList(ACTION_PASTE, ACTION_CLEAR, ACTION_NEWLINE, ACTION_SEND));
@@ -273,6 +287,7 @@ public final class VoicePanelConfig {
             showToolsRow = true;
             pausePosition = PAUSE_POS_RIGHT;
             pauseSize = PAUSE_SIZE_M;
+            indicatorStyle = INDICATOR_CAPSULE;
             surfaceStyle = SURFACE_CARD;
             accentColor = ACCENT_THEME;
             row1.addAll(Arrays.asList(ACTION_SELECT, ACTION_COPY, ACTION_CLEAR, ACTION_NEWLINE));
@@ -295,6 +310,7 @@ public final class VoicePanelConfig {
         c.showToolsRow = this.showToolsRow;
         c.pausePosition = this.pausePosition;
         c.pauseSize = this.pauseSize;
+        c.indicatorStyle = this.indicatorStyle;
         c.surfaceStyle = this.surfaceStyle;
         c.accentColor = this.accentColor;
         c.row1.clear();
@@ -446,6 +462,7 @@ public final class VoicePanelConfig {
             obj.put("showToolsRow", showToolsRow);
             obj.put("pausePos", pausePosition);
             obj.put("pauseSize", pauseSize);
+            obj.put("indicator", indicatorStyle);
             obj.put("surface", surfaceStyle);
             obj.put("accent", accentColor);
             obj.put("row1", new JSONArray(row1));
@@ -497,6 +514,9 @@ public final class VoicePanelConfig {
             }
             if (obj.has("pauseSize")) {
                 cfg.pauseSize = normalizeEnum(obj.optString("pauseSize", PAUSE_SIZE_M), PAUSE_SIZE_IDS, PAUSE_SIZE_M);
+            }
+            if (obj.has("indicator")) {
+                cfg.indicatorStyle = normalizeEnum(obj.optString("indicator", INDICATOR_CAPSULE), INDICATOR_IDS, INDICATOR_CAPSULE);
             }
             if (obj.has("surface")) {
                 cfg.surfaceStyle = normalizeEnum(obj.optString("surface", SURFACE_CARD), SURFACE_IDS, SURFACE_CARD);
@@ -591,6 +611,26 @@ public final class VoicePanelConfig {
         return "M";
     }
 
+    public static String getIndicatorLabel(String style) {
+        if (INDICATOR_MINIMAL.equals(style)) return "Строка";
+        if (INDICATOR_AURORA.equals(style)) return "Кромка";
+        if (INDICATOR_BUTTON.equals(style)) return "Кнопка";
+        return "Капсула";
+    }
+
+    /**
+     * Computes a proportional horizontal LinearLayout weight for a text action button so long
+     * labels like "Копировать" borrow excess space from short ones like ". ," and never ellipsize.
+     */
+    public static float computeActionButtonWeight(String actionId, String label, boolean isToolsRow) {
+        if (!isToolsRow && ACTION_DONE.equals(actionId)) {
+            return 1.24f;
+        }
+        int len = label != null ? label.trim().length() : 4;
+        float w = 0.52f + 0.075f * len;
+        return Math.max(0.72f, Math.min(1.36f, w));
+    }
+
     public static String getSurfaceLabel(String surfaceStyle) {
         if (SURFACE_GLASS.equals(surfaceStyle)) return "Жидкое стекло";
         if (SURFACE_CAPSULE.equals(surfaceStyle)) return "Капсула";
@@ -630,6 +670,7 @@ public final class VoicePanelConfig {
                 && Objects.equals(handMode, that.handMode)
                 && Objects.equals(pausePosition, that.pausePosition)
                 && Objects.equals(pauseSize, that.pauseSize)
+                && Objects.equals(indicatorStyle, that.indicatorStyle)
                 && Objects.equals(surfaceStyle, that.surfaceStyle)
                 && Objects.equals(accentColor, that.accentColor)
                 && Objects.equals(row1, that.row1)
@@ -641,6 +682,6 @@ public final class VoicePanelConfig {
         return Objects.hash(
                 presetId, heightPreset, handMode, widthPercent, heightScale, bottomOffsetDp,
                 showTopBar, showStatus, showWaveform, showTimer,
-                showToolsRow, pausePosition, pauseSize, surfaceStyle, accentColor, row1, row2);
+                showToolsRow, pausePosition, pauseSize, indicatorStyle, surfaceStyle, accentColor, row1, row2);
     }
 }

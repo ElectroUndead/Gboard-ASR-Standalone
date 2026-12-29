@@ -11,6 +11,7 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -191,14 +192,18 @@ final class VoicePanelEditorController {
         tabRowLp.bottomMargin = VoicePanelTheme.dp(ctx, 8);
         dock.addView(tabRow, tabRowLp);
 
-        // 2. Scrollable tab body
+        // 2. Scrollable tab body with soft bottom fade so sliders never appear sheared
+        FrameLayout scrollHost = new FrameLayout(ctx);
         ScrollView bodyScroll = new ScrollView(ctx);
         bodyScroll.setVerticalScrollBarEnabled(true);
+        bodyScroll.setVerticalFadingEdgeEnabled(true);
+        bodyScroll.setFadingEdgeLength(VoicePanelTheme.dp(ctx, 12));
         bodyScroll.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
+        bodyScroll.setClipToPadding(true);
         bodyScroll.setFillViewport(false);
         LinearLayout body = new LinearLayout(ctx);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(0, 0, VoicePanelTheme.dp(ctx, 8), 0);
+        body.setPadding(0, 0, VoicePanelTheme.dp(ctx, 8), VoicePanelTheme.dp(ctx, 12));
 
         if (activeTab == TAB_BUTTONS) {
             buildButtonsTab(ctx, body, p);
@@ -213,13 +218,29 @@ final class VoicePanelEditorController {
         bodyScroll.post(() -> bodyScroll.scrollTo(0, targetScrollY));
         bodyScroll.getViewTreeObserver().addOnScrollChangedListener(() -> savedScrollY = bodyScroll.getScrollY());
 
+        scrollHost.addView(bodyScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        int fadeBase = p.editorBgCol;
+        int fadeTransparent = fadeBase & 0x00FFFFFF;
+        View bottomFade = new View(ctx);
+        bottomFade.setClickable(false);
+        bottomFade.setFocusable(false);
+        bottomFade.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{fadeTransparent, fadeBase}));
+        FrameLayout.LayoutParams fadeLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, VoicePanelTheme.dp(ctx, 14));
+        fadeLp.gravity = Gravity.BOTTOM;
+        scrollHost.addView(bottomFade, fadeLp);
+
         int maxBodyH = bodyHeightPxOverride > 0
                 ? bodyHeightPxOverride
                 : VoicePanelTheme.dp(ctx, pickerMode != PICKER_NONE ? 232 : 226);
         LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, maxBodyH);
         bodyLp.bottomMargin = VoicePanelTheme.dp(ctx, 8);
-        dock.addView(bodyScroll, bodyLp);
+        dock.addView(scrollHost, bodyLp);
 
         // 3. Footer: [Сброс] [Отмена] [Сохранить]
         LinearLayout footer = new LinearLayout(ctx);
@@ -636,20 +657,24 @@ final class VoicePanelEditorController {
                     callbacks.onDraftChanged();
                 }));
 
-        // 5. Pause position & size
-        body.addView(makeSectionLabel(ctx, "Кнопка паузы: позиция", p.subCol));
+        // 5. Recording indicator style & size (synchronized with SwiftKey Reborn)
+        body.addView(makeSectionLabel(ctx, "Индикатор записи", p.subCol));
         body.addView(makeSegmentedRow(ctx,
-                VoicePanelConfig.PAUSE_POS_IDS,
-                new String[]{"Слева", "По центру", "Справа"},
-                draft.pausePosition,
+                VoicePanelConfig.INDICATOR_IDS,
+                new String[]{"Капсула", "Строка", "Кромка", "Кнопка"},
+                draft.indicatorStyle,
                 p,
                 val -> {
-                    draft.pausePosition = val;
+                    draft.indicatorStyle = val;
                     draft.markCustom();
                     callbacks.onDraftChanged();
                 }));
 
-        body.addView(makeSectionLabel(ctx, "Кнопка паузы: размер", p.subCol));
+        body.addView(makeSectionLabel(ctx,
+                VoicePanelConfig.INDICATOR_BUTTON.equals(draft.indicatorStyle)
+                        ? "Кнопка паузы: размер"
+                        : "Размер индикатора",
+                p.subCol));
         body.addView(makeSegmentedRow(ctx,
                 VoicePanelConfig.PAUSE_SIZE_IDS,
                 new String[]{"S", "M", "L"},
@@ -660,6 +685,20 @@ final class VoicePanelEditorController {
                     draft.markCustom();
                     callbacks.onDraftChanged();
                 }));
+
+        if (VoicePanelConfig.INDICATOR_BUTTON.equals(draft.indicatorStyle)) {
+            body.addView(makeSectionLabel(ctx, "Кнопка паузы: позиция", p.subCol));
+            body.addView(makeSegmentedRow(ctx,
+                    VoicePanelConfig.PAUSE_POS_IDS,
+                    new String[]{"Слева", "По центру", "Справа"},
+                    draft.pausePosition,
+                    p,
+                    val -> {
+                        draft.pausePosition = val;
+                        draft.markCustom();
+                        callbacks.onDraftChanged();
+                    }));
+        }
 
         // 6. Block toggles
         body.addView(makeSectionLabel(ctx, "Видимые блоки", p.subCol));

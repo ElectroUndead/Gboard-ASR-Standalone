@@ -22,6 +22,9 @@ public final class TinyAsrNative {
     private static String sLoadedVadPath = null;
     private static int sLoadedThreads = 0;
     private static String[] sLoadedLanguages = new String[0];
+    private static long sLidHandle = 0L;
+    private static String sLoadedLidPath = null;
+    private static String sLoadedLidVadPath = null;
 
     private TinyAsrNative() {}
 
@@ -153,6 +156,88 @@ public final class TinyAsrNative {
         }
     }
 
+    /** Result of spoken language identification ({@link #nativeLidDetect}). */
+    public static final class LidResult {
+        public final String lang;
+        public final float probability;
+
+        public LidResult(String lang, float probability) {
+            this.lang = lang == null ? "" : lang;
+            this.probability = probability;
+        }
+    }
+
+    /** Parses {@code "lang:0.9530"} returned by {@link #nativeLidDetect}, or null when empty/invalid. */
+    public static LidResult parseLidResult(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.isEmpty()) return null;
+        int colon = s.indexOf(':');
+        if (colon <= 0) {
+            return new LidResult(s, 1.0f);
+        }
+        String code = s.substring(0, colon).trim();
+        if (code.isEmpty()) return null;
+        float prob = 0.0f;
+        try {
+            prob = Float.parseFloat(s.substring(colon + 1).trim());
+        } catch (Throwable ignored) {
+        }
+        return new LidResult(code, prob);
+    }
+
+    /**
+     * Detects the spoken language among {@code candidates} using TinyLID.
+     * Returns null when TinyLID is unavailable or no speech was heard.
+     */
+    public static LidResult detectLanguage(
+            File lidFile, File vadFile, float[] pcm, String[] candidates, int threads) {
+        if (lidFile == null || !lidFile.isFile() || pcm == null || pcm.length < 3200) {
+            return null;
+        }
+        if (!ensureLibraryLoaded()) return null;
+        int effectiveThreads = clampThreads(threads);
+        String lidPath = lidFile.getAbsolutePath();
+        String vadPath = (vadFile != null && vadFile.isFile()) ? vadFile.getAbsolutePath() : "";
+        StringBuilder csv = new StringBuilder();
+        if (candidates != null) {
+            for (String c : candidates) {
+                if (c == null || c.trim().isEmpty()) continue;
+                if (csv.length() > 0) csv.append(',');
+                csv.append(c.trim());
+            }
+        }
+        synchronized (LOCK) {
+            try {
+                if (sLidHandle == 0L
+                        || !lidPath.equals(sLoadedLidPath)
+                        || !vadPath.equals(sLoadedLidVadPath)) {
+                    if (sLidHandle != 0L) {
+                        nativeLidFree(sLidHandle);
+                        sLidHandle = 0L;
+                        sLoadedLidPath = null;
+                        sLoadedLidVadPath = null;
+                    }
+                    long t0 = System.currentTimeMillis();
+                    long h = nativeLidLoad(lidPath, vadPath, Math.min(2, effectiveThreads));
+                    if (h == 0L) {
+                        Log.w(TAG, "Failed to load TinyLID model: " + lidFile.getName());
+                        return null;
+                    }
+                    sLidHandle = h;
+                    sLoadedLidPath = lidPath;
+                    sLoadedLidVadPath = vadPath;
+                    Log.i(TAG, "Loaded TinyLID " + lidFile.getName() + " in " + (System.currentTimeMillis() - t0) + "ms");
+                }
+                String raw = nativeLidDetect(sLidHandle, pcm, csv.toString());
+                return parseLidResult(raw);
+            } catch (Throwable t) {
+                Log.w(TAG, "TinyLID detect failed", t);
+                return null;
+            }
+        }
+    }
+
     public static void unload() {
         synchronized (LOCK) {
             if (sHandle != 0L) {
@@ -162,6 +247,12 @@ public final class TinyAsrNative {
                 sLoadedVadPath = null;
                 sLoadedThreads = 0;
                 sLoadedLanguages = new String[0];
+            }
+            if (sLidHandle != 0L) {
+                nativeLidFree(sLidHandle);
+                sLidHandle = 0L;
+                sLoadedLidPath = null;
+                sLoadedLidVadPath = null;
             }
         }
     }
@@ -228,4 +319,7 @@ public final class TinyAsrNative {
     private static native String nativeSessionPush(long sessionHandle, float[] pcm, int offset, int length);
     private static native String nativeSessionFinish(long sessionHandle);
     private static native void nativeSessionClose(long sessionHandle);
+    private static native long nativeLidLoad(String lidPath, String vadPath, int threads);
+    private static native void nativeLidFree(long lidHandle);
+    private static native String nativeLidDetect(long lidHandle, float[] pcm, String candidatesCsv);
 }

@@ -1,6 +1,9 @@
 package dev.electroundead.gboardvoice;
 
 import android.content.Context;
+import android.os.Build;
+import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.InputMethodSubtype;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -9,14 +12,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPInputStream;
 
 /**
- * Downloads, decompresses, and manages offline TinyASR language packs (.tzf) and Silero VAD (.onnx).
+ * Downloads, decompresses, and manages offline TinyASR language packs (.tzf),
+ * Silero VAD (.onnx), and TinyLID spoken language identification model (tinylid.bin).
  */
 public final class TinyAsrModelManager {
     public static final String VAD_FILE_NAME = "silero_vad.onnx";
+    public static final String LID_FILE_NAME = "tinylid.bin";
 
     private static final String BASE_URL_PRIMARY =
             "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/";
@@ -25,6 +31,7 @@ public final class TinyAsrModelManager {
 
     private static final long MIN_MODEL_BYTES = 10L * 1024L * 1024L;
     private static final long MIN_VAD_BYTES = 500L * 1024L;
+    private static final long MIN_LID_BYTES = 500L * 1024L;
 
     public static final class ModelPack {
         public final String id;
@@ -104,15 +111,62 @@ public final class TinyAsrModelManager {
         return PACKS[0];
     }
 
-    public static String resolveEffectiveLanguage(Context ctx) {
-        ModelPack pack = findPack(VoiceSettings.getTinyAsrPack(ctx));
-        String configured = VoiceSettings.getTinyAsrLanguage(ctx);
-        for (String code : pack.languages) {
-            if (code.equalsIgnoreCase(configured)) {
-                return code;
+    /** Matches a requested language tag (e.g. "ru-RU", "uz-Latn", "en") against a pack's supported codes. */
+    public static String matchPackLanguage(ModelPack pack, String requested) {
+        if (pack == null) return "ru";
+        if (requested != null && !requested.trim().isEmpty()) {
+            String req = requested.trim().replace('_', '-').toLowerCase(Locale.US);
+            for (String code : pack.languages) {
+                if (code.equalsIgnoreCase(req)) {
+                    return code;
+                }
+            }
+            int dash = req.indexOf('-');
+            String base = dash > 0 ? req.substring(0, dash) : req;
+            for (String code : pack.languages) {
+                String cLow = code.toLowerCase(Locale.US);
+                if (cLow.equals(base) || cLow.startsWith(base + "-")) {
+                    return code;
+                }
             }
         }
         return pack.getDefaultLanguage();
+    }
+
+    /** Reads the active Gboard keyboard layout language tag (e.g. "ru-RU", "en-US"), or null. */
+    public static String resolveKeyboardLayoutLanguage(Context ctx) {
+        if (ctx == null) return null;
+        try {
+            InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                InputMethodSubtype subtype = imm.getCurrentInputMethodSubtype();
+                if (subtype != null) {
+                    if (Build.VERSION.SDK_INT >= 24) {
+                        String tag = subtype.getLanguageTag();
+                        if (tag != null && !tag.trim().isEmpty()) {
+                            return tag.trim();
+                        }
+                    }
+                    @SuppressWarnings("deprecation")
+                    String loc = subtype.getLocale();
+                    if (loc != null && !loc.trim().isEmpty()) {
+                        return loc.trim();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    public static String resolveEffectiveLanguage(Context ctx) {
+        ModelPack pack = findPack(VoiceSettings.getTinyAsrPack(ctx));
+        String configured = VoiceSettings.getTinyAsrLanguage(ctx);
+        if (VoiceSettings.TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(configured)
+                || VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(configured)) {
+            String layoutLang = resolveKeyboardLayoutLanguage(ctx);
+            return matchPackLanguage(pack, layoutLang);
+        }
+        return matchPackLanguage(pack, configured);
     }
 
     public static File getSharedDir() {
@@ -146,6 +200,19 @@ public final class TinyAsrModelManager {
 
     public static File resolveVadFile(Context ctx) {
         return resolveFile(ctx, VAD_FILE_NAME, MIN_VAD_BYTES);
+    }
+
+    public static File resolveLidFile(Context ctx) {
+        File model = resolveActiveModelFile(ctx);
+        if (model != null && model.getParentFile() != null) {
+            File sibling = new File(model.getParentFile(), LID_FILE_NAME);
+            if (isValidFile(sibling, MIN_LID_BYTES)) return sibling;
+        }
+        return resolveFile(ctx, LID_FILE_NAME, MIN_LID_BYTES);
+    }
+
+    public static boolean isLidReady(Context ctx) {
+        return resolveLidFile(ctx) != null;
     }
 
     public static boolean isActiveModelReady(Context ctx) {
@@ -189,12 +256,42 @@ public final class TinyAsrModelManager {
                     VAD_FILE_NAME + ".gz", vadTarget, MIN_VAD_BYTES, cancelled, null);
         }
 
+        File lidTarget = new File(dir, LID_FILE_NAME);
+        if (!isValidFile(lidTarget, MIN_LID_BYTES)) {
+            try {
+                downloadAndGunzipWithFallback(
+                        LID_FILE_NAME + ".gz", lidTarget, MIN_LID_BYTES, cancelled, null);
+            } catch (InterruptedException e) {
+                throw e;
+            } catch (Exception ignored) {
+                // TinyLID is optional; pack still works via layout auto-lang or manual lang
+            }
+        }
+
         ModelPack pack = findPack(packId);
         File modelTarget = new File(dir, pack.getFileName());
         downloadAndGunzipWithFallback(
                 pack.getFileName() + ".gz", modelTarget, MIN_MODEL_BYTES, cancelled, listener);
         TinyAsrNative.unload();
         return modelTarget;
+    }
+
+    public static File downloadLid(
+            Context ctx,
+            AtomicBoolean cancelled,
+            VoiceModelManager.ProgressListener listener) throws Exception {
+        File model = resolveActiveModelFile(ctx);
+        File dir = (model != null && model.getParentFile() != null && model.getParentFile().canWrite())
+                ? model.getParentFile()
+                : resolveTargetDir(ctx);
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new IllegalStateException("Не удалось создать папку: " + dir.getAbsolutePath());
+        }
+        File lidTarget = new File(dir, LID_FILE_NAME);
+        downloadAndGunzipWithFallback(
+                LID_FILE_NAME + ".gz", lidTarget, MIN_LID_BYTES, cancelled, listener);
+        TinyAsrNative.unload();
+        return lidTarget;
     }
 
     private static void downloadAndGunzipWithFallback(
@@ -305,7 +402,8 @@ public final class TinyAsrModelManager {
         if (files == null) return;
         for (File f : files) {
             String name = f.getName().toLowerCase(java.util.Locale.US);
-            if (name.endsWith(".tzf") || name.equals(VAD_FILE_NAME) || name.endsWith(".tzf.part") || name.endsWith(".onnx.part")) {
+            if (name.endsWith(".tzf") || name.equals(VAD_FILE_NAME) || name.equals(LID_FILE_NAME)
+                    || name.endsWith(".tzf.part") || name.endsWith(".onnx.part") || name.endsWith(".bin.part")) {
                 f.delete();
             }
         }
@@ -317,7 +415,7 @@ public final class TinyAsrModelManager {
         if (files == null) return;
         for (File f : files) {
             String name = f.getName();
-            if (name.endsWith(".tzf") || name.endsWith(".onnx") || name.endsWith(".part")) {
+            if (name.endsWith(".tzf") || name.endsWith(".onnx") || name.equals(LID_FILE_NAME) || name.endsWith(".part")) {
                 f.delete();
             }
         }

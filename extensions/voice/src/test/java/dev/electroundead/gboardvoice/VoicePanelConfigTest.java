@@ -26,6 +26,7 @@ public class VoicePanelConfigTest {
         assertTrue(cfg.showToolsRow);
         assertEquals(VoicePanelConfig.PAUSE_POS_RIGHT, cfg.pausePosition);
         assertEquals(VoicePanelConfig.PAUSE_SIZE_M, cfg.pauseSize);
+        assertEquals(VoicePanelConfig.INDICATOR_CAPSULE, cfg.indicatorStyle);
         assertEquals(VoicePanelConfig.SURFACE_CARD, cfg.surfaceStyle);
         assertEquals(VoicePanelConfig.ACCENT_THEME, cfg.accentColor);
         assertEquals(
@@ -53,6 +54,7 @@ public class VoicePanelConfigTest {
         assertFalse(minimal.showToolsRow);
         assertFalse(minimal.showStatus);
         assertEquals(VoicePanelConfig.PAUSE_POS_CENTER, minimal.pausePosition);
+        assertEquals(VoicePanelConfig.INDICATOR_AURORA, minimal.indicatorStyle);
         assertEquals(VoicePanelConfig.SURFACE_CAPSULE, minimal.surfaceStyle);
         assertFalse(minimal.row2.isEmpty());
 
@@ -60,6 +62,7 @@ public class VoicePanelConfigTest {
         assertEquals(VoicePanelConfig.PRESET_EDITOR, editor.presetId);
         assertEquals(VoicePanelConfig.HEIGHT_TALL, editor.heightPreset);
         assertEquals(VoicePanelConfig.HEIGHT_SCALE_TALL, editor.heightScale);
+        assertEquals(VoicePanelConfig.INDICATOR_MINIMAL, editor.indicatorStyle);
         assertFalse(editor.isOneHand());
         assertTrue(editor.row1.contains(VoicePanelConfig.ACTION_PASTE));
         assertTrue(editor.row2.contains(VoicePanelConfig.ACTION_LANGUAGE));
@@ -70,7 +73,8 @@ public class VoicePanelConfigTest {
         assertEquals(VoicePanelConfig.HAND_RIGHT, oneHand.handMode);
         assertEquals(VoicePanelConfig.WIDTH_ONE_HAND_DEFAULT, oneHand.widthPercent);
         assertEquals(VoicePanelConfig.PAUSE_POS_RIGHT, oneHand.pausePosition);
-        assertEquals(VoicePanelConfig.PAUSE_SIZE_L, oneHand.pauseSize);
+        assertEquals(VoicePanelConfig.PAUSE_SIZE_M, oneHand.pauseSize);
+        assertEquals(VoicePanelConfig.INDICATOR_CAPSULE, oneHand.indicatorStyle);
         assertEquals(VoicePanelConfig.SURFACE_GLASS, oneHand.surfaceStyle);
         assertEquals(VoicePanelConfig.ACCENT_EMERALD, oneHand.accentColor);
     }
@@ -127,6 +131,7 @@ public class VoicePanelConfigTest {
         original.showTimer = false;
         original.pausePosition = VoicePanelConfig.PAUSE_POS_LEFT;
         original.pauseSize = VoicePanelConfig.PAUSE_SIZE_S;
+        original.indicatorStyle = VoicePanelConfig.INDICATOR_BUTTON;
         original.surfaceStyle = VoicePanelConfig.SURFACE_GLASS;
         original.accentColor = VoicePanelConfig.ACCENT_VIOLET;
         original.addAction(0, VoicePanelConfig.ACTION_ONE_HAND);
@@ -250,5 +255,18 @@ public class VoicePanelConfigTest {
         assertEquals(226, tallPortraitH);
         int smallPortraitH = VoicePanelEditorController.computeBodyHeightDp(false, 600, false);
         assertEquals(180, smallPortraitH);
+    }
+
+    @Test
+    public void proportionalActionButtonWeightsGiveLongLabelsMoreSpace() {
+        float copyW = VoicePanelConfig.computeActionButtonWeight(VoicePanelConfig.ACTION_COPY, "Копировать", true);
+        float punctW = VoicePanelConfig.computeActionButtonWeight(VoicePanelConfig.ACTION_PUNCTUATION, ". ,", true);
+        float doneW = VoicePanelConfig.computeActionButtonWeight(VoicePanelConfig.ACTION_DONE, "Готово", false);
+        assertTrue("Long label should get wider weight than short punctuation", copyW > punctW + 0.35f);
+        assertEquals(1.24f, doneW, 0.001f);
+        assertEquals("Капсула", VoicePanelConfig.getIndicatorLabel(VoicePanelConfig.INDICATOR_CAPSULE));
+        assertEquals("Строка", VoicePanelConfig.getIndicatorLabel(VoicePanelConfig.INDICATOR_MINIMAL));
+        assertEquals("Кромка", VoicePanelConfig.getIndicatorLabel(VoicePanelConfig.INDICATOR_AURORA));
+        assertEquals("Кнопка", VoicePanelConfig.getIndicatorLabel(VoicePanelConfig.INDICATOR_BUTTON));
     }
 }

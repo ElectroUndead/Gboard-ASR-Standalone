@@ -53,9 +53,9 @@ public final class VoiceSettingsActivity extends Activity {
 
     private static final String AUTHOR_NAME = "ElectroUndead";
     private static final String URL_GITHUB_PROFILE = "https://github.com/ElectroUndead";
-    private static final String URL_GITHUB_REPO = "https://github.com/ElectroUndead/Gboard-ASR-Standalone";
+    private static final String URL_GITHUB_REPO = "https://github.com/ElectroUndead/Gboard-ASR";
     private static final String URL_MORPHE_SOURCE =
-            "https://github.com/ElectroUndead/Gboard-ASR-Standalone";
+            "https://raw.githubusercontent.com/ElectroUndead/Gboard-ASR/main/patches-bundle.json";
     private static final String URL_YANDEX_DISK = "https://yadi.sk/d/F2cf7L8TA9C_Pg";
     private static final String URL_BOOSTY = "https://boosty.to/electroundead";
     private static final String URL_4PDA_PROFILE = "https://4pda.to/forum/index.php?showuser=1951052";
@@ -531,7 +531,6 @@ public final class VoiceSettingsActivity extends Activity {
             if (hasIosSounds) {
                 if (addedFirst) addDivider(iosCard);
                 if (hasSamsungSounds) {
-                    dev.electroundead.gboardvoice.iossounds.GboardIosSoundsRuntime.ensureSamsungPackExtracted(this);
                     addMenuRow(
                             iosCard,
                             "Звуки клавиш iOS",
@@ -605,14 +604,14 @@ public final class VoiceSettingsActivity extends Activity {
         addDivider(authorCard);
         addMenuRow(
                 authorCard,
-                "Репозиторий Gboard ASR Standalone",
-                "github.com/ElectroUndead/Gboard-ASR-Standalone",
+                "Репозиторий Gboard ASR",
+                "github.com/ElectroUndead/Gboard-ASR",
                 () -> openExternalUrl(URL_GITHUB_REPO));
         addDivider(authorCard);
         addMenuRow(
                 authorCard,
                 "Источник патчей Morphe",
-                "Нажмите, чтобы скопировать ссылку источника",
+                "Нажмите, чтобы скопировать patches-bundle.json",
                 () -> copyToClipboard("Morphe source", URL_MORPHE_SOURCE, "Ссылка для Morphe скопирована"));
         addDivider(authorCard);
         addMenuRow(
@@ -806,7 +805,11 @@ public final class VoiceSettingsActivity extends Activity {
         showMorpheChoiceDialog("Пакет модели TinyASR", null, labels, checked, which -> {
             TinyAsrModelManager.ModelPack chosen = packs[which];
             VoiceSettings.setTinyAsrPack(this, chosen.id);
-            VoiceSettings.setTinyAsrLanguage(this, chosen.getDefaultLanguage());
+            String curLang = VoiceSettings.getTinyAsrLanguage(this);
+            if (!VoiceSettings.TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(curLang)
+                    && !VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(curLang)) {
+                VoiceSettings.setTinyAsrLanguage(this, chosen.getDefaultLanguage());
+            }
             TinyAsrNative.unload();
             refreshVariantLabel();
             refreshTinyLangVisibilityAndLabel();
@@ -816,15 +819,39 @@ public final class VoiceSettingsActivity extends Activity {
 
     private void showTinyAsrLangDialog() {
         TinyAsrModelManager.ModelPack pack = TinyAsrModelManager.findPack(VoiceSettings.getTinyAsrPack(this));
-        String current = TinyAsrModelManager.resolveEffectiveLanguage(this);
+        String current = VoiceSettings.getTinyAsrLanguage(this);
+        boolean lidReady = TinyAsrModelManager.isLidReady(this);
+        String[] codes = new String[pack.languages.length + 2];
+        String[] labels = new String[pack.languages.length + 2];
+        codes[0] = VoiceSettings.TINYASR_LANG_AUTO_VOICE;
+        labels[0] = lidReady
+                ? "Авто (по голосу · TinyLID)"
+                : "Авто (по голосу · скачать TinyLID ~3.7 МБ)";
+        codes[1] = VoiceSettings.TINYASR_LANG_AUTO_LAYOUT;
+        labels[1] = "Авто (по раскладке)";
         int checked = 0;
-        for (int i = 0; i < pack.languages.length; i++) {
-            if (pack.languages[i].equalsIgnoreCase(current)) checked = i;
+        if (VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(current)) {
+            checked = 1;
         }
-        showMorpheChoiceDialog("Язык распознавания TinyASR", null, pack.languageLabels, checked, which -> {
-            VoiceSettings.setTinyAsrLanguage(this, pack.languages[which]);
-            refreshTinyLangVisibilityAndLabel();
-        });
+        for (int i = 0; i < pack.languages.length; i++) {
+            codes[i + 2] = pack.languages[i];
+            labels[i + 2] = i < pack.languageLabels.length ? pack.languageLabels[i] : pack.languages[i];
+            if (pack.languages[i].equalsIgnoreCase(current)) checked = i + 2;
+        }
+        showMorpheChoiceDialog(
+                "Язык распознавания TinyASR",
+                "В режиме «по голосу» TinyLID определяет язык по первым секундам речи; «по раскладке» следует за языком клавиатуры.",
+                labels, checked, which -> {
+                    String picked = codes[which];
+                    VoiceSettings.setTinyAsrLanguage(this, picked);
+                    refreshTinyLangVisibilityAndLabel();
+                    refreshModelStatus();
+                    if (VoiceSettings.TINYASR_LANG_AUTO_VOICE.equals(picked)
+                            && !TinyAsrModelManager.isLidReady(this)
+                            && !isDownloading) {
+                        startTinyLidDownload();
+                    }
+                });
     }
 
     private void refreshTinyLangVisibilityAndLabel() {
@@ -833,6 +860,17 @@ public final class VoiceSettingsActivity extends Activity {
         if (tinyLangRowView != null) tinyLangRowView.setVisibility(vis);
         if (tinyLangDividerView != null) tinyLangDividerView.setVisibility(vis);
         if (tinyLangValueView != null && show) {
+            String configured = VoiceSettings.getTinyAsrLanguage(this);
+            if (VoiceSettings.TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(configured)) {
+                tinyLangValueView.setText(TinyAsrModelManager.isLidReady(this)
+                        ? "Авто (по голосу · TinyLID)"
+                        : "Авто (по голосу · без TinyLID)");
+                return;
+            }
+            if (VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(configured)) {
+                tinyLangValueView.setText("Авто (по раскладке)");
+                return;
+            }
             TinyAsrModelManager.ModelPack pack = TinyAsrModelManager.findPack(VoiceSettings.getTinyAsrPack(this));
             String current = TinyAsrModelManager.resolveEffectiveLanguage(this);
             String label = current;
@@ -1167,8 +1205,15 @@ public final class VoiceSettingsActivity extends Activity {
             return;
         }
         final boolean tinyMode = isTinyAsrSelected();
-        if (tinyMode ? TinyAsrModelManager.isActiveModelReady(this)
-                : (VoiceModelManager.resolveActiveModelFile(this) != null)) {
+        if (tinyMode && TinyAsrModelManager.isActiveModelReady(this)) {
+            if (!TinyAsrModelManager.isLidReady(this)) {
+                startTinyLidDownload();
+            } else {
+                refreshModelStatus();
+            }
+            return;
+        }
+        if (!tinyMode && VoiceModelManager.resolveActiveModelFile(this) != null) {
             refreshModelStatus();
             return;
         }
@@ -1207,10 +1252,56 @@ public final class VoiceSettingsActivity extends Activity {
                 runOnUiThread(() -> {
                     downloadBtn.setText("Скачать модель");
                     downloadProgress.setVisibility(View.GONE);
+                    refreshTinyLangVisibilityAndLabel();
                     refreshModelStatus();
                 });
             }
         }, "gboard-voice-dl").start();
+    }
+
+    private void startTinyLidDownload() {
+        if (isDownloading) return;
+        isDownloading = true;
+        downloadCancelled.set(false);
+        if (downloadBtn != null) {
+            downloadBtn.setEnabled(true);
+            downloadBtn.setAlpha(1.0f);
+            downloadBtn.setText("Отменить");
+        }
+        if (delBtn != null) {
+            delBtn.setEnabled(false);
+            delBtn.setAlpha(0.45f);
+        }
+        if (downloadProgress != null) {
+            downloadProgress.setVisibility(View.VISIBLE);
+            downloadProgress.setIndeterminate(true);
+        }
+        new Thread(() -> {
+            try {
+                VoiceModelManager.ProgressListener listener = (done, total) ->
+                        runOnUiThread(() -> {
+                            if (downloadProgress != null && total > 0) {
+                                downloadProgress.setIndeterminate(false);
+                                downloadProgress.setProgress((int) ((done * 100L) / total));
+                            }
+                            if (modelStatusView != null && total > 0) {
+                                modelStatusView.setText(String.format("Загрузка TinyLID: %.1f / %.1f МБ",
+                                        done / (1024f * 1024f), total / (1024f * 1024f)));
+                            }
+                        });
+                File f = TinyAsrModelManager.downloadLid(this, downloadCancelled, listener);
+                runOnUiThread(() -> Toast.makeText(this, "TinyLID готов: " + f.getName(), Toast.LENGTH_SHORT).show());
+            } catch (Throwable t) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка TinyLID: " + t.getMessage(), Toast.LENGTH_LONG).show());
+            } finally {
+                isDownloading = false;
+                runOnUiThread(() -> {
+                    if (downloadProgress != null) downloadProgress.setVisibility(View.GONE);
+                    refreshTinyLangVisibilityAndLabel();
+                    refreshModelStatus();
+                });
+            }
+        }, "gboard-tinylid-dl").start();
     }
 
     private void refreshModelStatus() {
@@ -1233,13 +1324,23 @@ public final class VoiceSettingsActivity extends Activity {
                 : VoiceModelManager.resolveActiveModelFile(this);
         if (active != null) {
             float mb = active.length() / (1024f * 1024f);
-            modelStatusView.setText(String.format("Установлена: %s (%.0f МБ)\n%s",
-                    active.getName(), mb, active.getParent()));
+            boolean needLid = tinyMode && !TinyAsrModelManager.isLidReady(this);
+            String lidSuffix = tinyMode
+                    ? (needLid ? " • без TinyLID" : " • TinyLID готов")
+                    : "";
+            modelStatusView.setText(String.format("Установлена: %s (%.0f МБ)%s\n%s",
+                    active.getName(), mb, lidSuffix, active.getParent()));
             modelStatusView.setTextColor(colorOk);
             if (downloadBtn != null) {
-                downloadBtn.setEnabled(false);
-                downloadBtn.setAlpha(0.5f);
-                downloadBtn.setText("Модель скачана");
+                if (needLid) {
+                    downloadBtn.setEnabled(true);
+                    downloadBtn.setAlpha(1.0f);
+                    downloadBtn.setText("Скачать TinyLID");
+                } else {
+                    downloadBtn.setEnabled(false);
+                    downloadBtn.setAlpha(0.5f);
+                    downloadBtn.setText("Модель скачана");
+                }
             }
             if (delBtn != null) {
                 delBtn.setEnabled(true);

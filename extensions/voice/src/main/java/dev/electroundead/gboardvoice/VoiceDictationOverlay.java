@@ -49,6 +49,8 @@ public final class VoiceDictationOverlay {
     private static final String TAG_PREVIEW_SCROLL = "gigaam_dictation_preview_scroll";
     private static final String TAG_LEVEL = "gigaam_dictation_level";
     private static final String TAG_WAVEFORM = "gigaam_dictation_waveform";
+    private static final String TAG_INDICATOR = "gigaam_dictation_indicator";
+    private static final String TAG_AURORA = "gigaam_dictation_aurora";
     private static final String TAG_PAUSE_BOX = "gigaam_dictation_pause_box";
     private static final String TAG_PAUSE_ICON = "gigaam_dictation_pause_icon";
     private static final String TAG_COPY_BTN = "gigaam_dictation_copy_btn";
@@ -282,7 +284,9 @@ public final class VoiceDictationOverlay {
             if (sLiveWaveform != null) {
                 ViewGroup.LayoutParams wlp = sLiveWaveform.getLayoutParams();
                 if (wlp != null) {
-                    wlp.height = dp(ims, dim.waveHeightDp);
+                    wlp.height = dp(ims, sLiveWaveform instanceof VoicePanelIndicator.LiveIndicatorView
+                            ? resolveIndicatorHeightDp(cfg, dim)
+                            : dim.waveHeightDp);
                     sLiveWaveform.setLayoutParams(wlp);
                 }
             }
@@ -706,6 +710,18 @@ public final class VoiceDictationOverlay {
                 cfg.isOneHand() || cfg.bottomOffsetDp > 0 || cfg.effectiveWidthPercent() < 99));
         cardShell.setElevation(dp(ims, p.allCornersRounded || cfg.isOneHand() || cfg.bottomOffsetDp > 0 ? 16 : 12));
 
+        // Optional Apple-Intelligence-style top aurora edge glow (INDICATOR_AURORA)
+        if (VoicePanelConfig.INDICATOR_AURORA.equals(cfg.indicatorStyle)) {
+            VoicePanelIndicator.AuroraEdgeView aurora = new VoicePanelIndicator.AuroraEdgeView(
+                    ims, p.accentFill, p.dark, editPreview);
+            aurora.setTag(TAG_AURORA);
+            aurora.setPaused(sPaused && !editPreview);
+            FrameLayout.LayoutParams auroraLp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, dp(ims, 34));
+            auroraLp.gravity = Gravity.TOP;
+            cardShell.addView(aurora, auroraLp);
+        }
+
         LinearLayout root = new LinearLayout(ims);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setClickable(true);
@@ -972,71 +988,89 @@ public final class VoiceDictationOverlay {
             sLiveStatusTv = statusTv;
         }
 
-        FrameLayout pauseBtnBox = new FrameLayout(ims);
-        pauseBtnBox.setTag(TAG_PAUSE_BOX);
-        pauseBtnBox.setContentDescription(sPaused ? "Продолжить диктовку" : "Пауза диктовки");
-        pauseBtnBox.setBackground(VoicePanelTheme.makeOvalRipple(
-                ims, sPaused ? p.accentFill : p.recCol, 0x44FFFFFF));
-        pauseBtnBox.setClickable(true);
-        pauseBtnBox.setFocusable(false);
-        VoicePanelTheme.PausePlayIconView pauseIcon = new VoicePanelTheme.PausePlayIconView(ims, Color.WHITE);
-        pauseIcon.setTag(TAG_PAUSE_ICON);
-        pauseIcon.setPaused(sPaused);
-        pauseBtnBox.addView(pauseIcon, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        pauseBtnBox.setOnClickListener(v -> {
-            if (editPreview) return;
-            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            VoiceRuntime.togglePauseFromOverlay();
-        });
+        if (VoicePanelConfig.INDICATOR_BUTTON.equals(cfg.indicatorStyle)) {
+            FrameLayout pauseBtnBox = new FrameLayout(ims);
+            pauseBtnBox.setTag(TAG_PAUSE_BOX);
+            pauseBtnBox.setContentDescription(sPaused ? "Продолжить диктовку" : "Пауза диктовки");
+            pauseBtnBox.setBackground(VoicePanelTheme.makeOvalRipple(
+                    ims, sPaused ? p.accentFill : p.recCol, 0x44FFFFFF));
+            pauseBtnBox.setClickable(true);
+            pauseBtnBox.setFocusable(false);
+            VoicePanelTheme.PausePlayIconView pauseIcon = new VoicePanelTheme.PausePlayIconView(ims, Color.WHITE);
+            pauseIcon.setTag(TAG_PAUSE_ICON);
+            pauseIcon.setPaused(sPaused);
+            pauseBtnBox.addView(pauseIcon, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            pauseBtnBox.setOnClickListener(v -> {
+                if (editPreview) return;
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                VoiceRuntime.togglePauseFromOverlay();
+            });
 
-        int pausePx = dp(ims, dim.pauseSizeDp);
-        VoicePanelTheme.WaveformView waveformView = cfg.showWaveform
-                ? new VoicePanelTheme.WaveformView(ims, p.waveCol)
-                : null;
-        if (waveformView != null) {
-            waveformView.setTag(TAG_WAVEFORM);
-        }
-        sLiveWaveform = waveformView;
-
-        if (VoicePanelConfig.PAUSE_POS_CENTER.equals(cfg.pausePosition)) {
+            int pausePx = dp(ims, dim.pauseSizeDp);
+            VoicePanelTheme.WaveformView waveformView = cfg.showWaveform
+                    ? new VoicePanelTheme.WaveformView(ims, p.waveCol)
+                    : null;
             if (waveformView != null) {
-                LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
-                        dp(ims, dim.waveWidthDp + 24), dp(ims, Math.max(22, dim.waveHeightDp - 8)));
-                wlp.gravity = Gravity.CENTER_HORIZONTAL;
-                wlp.bottomMargin = dp(ims, 6);
-                center.addView(waveformView, wlp);
+                waveformView.setTag(TAG_WAVEFORM);
             }
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(pausePx, pausePx);
-            plp.gravity = Gravity.CENTER_HORIZONTAL;
-            center.addView(pauseBtnBox, plp);
-        } else {
-            LinearLayout waveRow = new LinearLayout(ims);
-            waveRow.setOrientation(LinearLayout.HORIZONTAL);
-            waveRow.setGravity(Gravity.CENTER_VERTICAL
-                    | (waveformView != null ? Gravity.CENTER_HORIZONTAL
-                    : (VoicePanelConfig.PAUSE_POS_LEFT.equals(cfg.pausePosition)
-                    ? Gravity.START : Gravity.END)));
+            sLiveWaveform = waveformView;
 
-            if (VoicePanelConfig.PAUSE_POS_LEFT.equals(cfg.pausePosition)) {
-                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(pausePx, pausePx);
-                if (waveformView != null) plp.rightMargin = dp(ims, narrow ? 10 : 14);
-                waveRow.addView(pauseBtnBox, plp);
-                if (waveformView != null) {
-                    waveRow.addView(waveformView, new LinearLayout.LayoutParams(
-                            dp(ims, dim.waveWidthDp), dp(ims, dim.waveHeightDp)));
-                }
-            } else {
+            if (VoicePanelConfig.PAUSE_POS_CENTER.equals(cfg.pausePosition)) {
                 if (waveformView != null) {
                     LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
-                            dp(ims, dim.waveWidthDp), dp(ims, dim.waveHeightDp));
-                    wlp.rightMargin = dp(ims, narrow ? 10 : 14);
-                    waveRow.addView(waveformView, wlp);
+                            dp(ims, dim.waveWidthDp + 24), dp(ims, Math.max(22, dim.waveHeightDp - 8)));
+                    wlp.gravity = Gravity.CENTER_HORIZONTAL;
+                    wlp.bottomMargin = dp(ims, 6);
+                    center.addView(waveformView, wlp);
                 }
-                waveRow.addView(pauseBtnBox, new LinearLayout.LayoutParams(pausePx, pausePx));
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(pausePx, pausePx);
+                plp.gravity = Gravity.CENTER_HORIZONTAL;
+                center.addView(pauseBtnBox, plp);
+            } else {
+                LinearLayout waveRow = new LinearLayout(ims);
+                waveRow.setOrientation(LinearLayout.HORIZONTAL);
+                waveRow.setGravity(Gravity.CENTER_VERTICAL
+                        | (waveformView != null ? Gravity.CENTER_HORIZONTAL
+                        : (VoicePanelConfig.PAUSE_POS_LEFT.equals(cfg.pausePosition)
+                        ? Gravity.START : Gravity.END)));
+
+                if (VoicePanelConfig.PAUSE_POS_LEFT.equals(cfg.pausePosition)) {
+                    LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(pausePx, pausePx);
+                    if (waveformView != null) plp.rightMargin = dp(ims, narrow ? 10 : 14);
+                    waveRow.addView(pauseBtnBox, plp);
+                    if (waveformView != null) {
+                        waveRow.addView(waveformView, new LinearLayout.LayoutParams(
+                                dp(ims, dim.waveWidthDp), dp(ims, dim.waveHeightDp)));
+                    }
+                } else {
+                    if (waveformView != null) {
+                        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                                dp(ims, dim.waveWidthDp), dp(ims, dim.waveHeightDp));
+                        wlp.rightMargin = dp(ims, narrow ? 10 : 14);
+                        waveRow.addView(waveformView, wlp);
+                    }
+                    waveRow.addView(pauseBtnBox, new LinearLayout.LayoutParams(pausePx, pausePx));
+                }
+                center.addView(waveRow, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
-            center.addView(waveRow, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            // Modern 60fps indicator: Live Capsule, shadcn Minimal Bar, or Aurora Wave
+            VoicePanelIndicator.LiveIndicatorView indicator = new VoicePanelIndicator.LiveIndicatorView(
+                    ims, cfg.indicatorStyle, p, cfg.showWaveform, sPaused && !editPreview, editPreview);
+            indicator.setTag(TAG_INDICATOR);
+            indicator.setContentDescription(sPaused ? "Продолжить диктовку" : "Пауза диктовки");
+            indicator.setOnClickListener(v -> {
+                if (editPreview) return;
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                VoiceRuntime.togglePauseFromOverlay();
+            });
+            int indH = dp(ims, resolveIndicatorHeightDp(cfg, dim));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, indH);
+            center.addView(indicator, ilp);
+            sLiveWaveform = indicator;
         }
 
         root.addView(center, centerLp);
@@ -1291,9 +1325,19 @@ public final class VoiceDictationOverlay {
 
             boolean useFixedCompact = meta.compactIcon && totalSlots <= 4;
             int compactW = narrow ? (rowIndex == 0 ? 40 : 46) : (rowIndex == 0 ? 46 : 52);
+            float weight;
+            if (meta.compactIcon) {
+                weight = 0.72f;
+            } else if (btn instanceof TextView) {
+                CharSequence cs = ((TextView) btn).getText();
+                weight = VoicePanelConfig.computeActionButtonWeight(
+                        actionId, cs != null ? cs.toString() : meta.shortLabel, rowIndex == 0);
+            } else {
+                weight = 1f;
+            }
             LinearLayout.LayoutParams lp = useFixedCompact
                     ? new LinearLayout.LayoutParams(dp(ims, compactW), dp(ims, heightDp))
-                    : new LinearLayout.LayoutParams(0, dp(ims, heightDp), meta.compactIcon ? 0.72f : 1f);
+                    : new LinearLayout.LayoutParams(0, dp(ims, heightDp), weight);
             if (i < count - 1 || showAddPlus) {
                 lp.rightMargin = dp(ims, gapDp);
             }
@@ -1368,13 +1412,14 @@ public final class VoiceDictationOverlay {
             int resolvedSp = VoicePanelConfig.ACTION_PUNCTUATION.equals(actionId)
                     ? Math.max(textSp + 4, 16)
                     : textSp;
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, resolvedSp);
             tv.setTextColor(fg);
             tv.setTypeface(Typeface.DEFAULT_BOLD);
             tv.setGravity(Gravity.CENTER);
             tv.setSingleLine(true);
+            tv.setMaxLines(1);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             tv.setPadding(dp(ims, narrow ? 2 : 4), 0, dp(ims, narrow ? 2 : 4), 0);
+            applyActionButtonAutoSize(tv, resolvedSp);
             tv.setBackground(VoicePanelTheme.makeRipplePill(ims, fill, stroke, strokeDp, cornerDp, p.rippleCol));
             if (VoicePanelConfig.ACTION_COPY.equals(actionId)) {
                 tv.setTag(TAG_COPY_BTN);
@@ -1414,6 +1459,36 @@ public final class VoiceDictationOverlay {
         return view;
     }
 
+    private static int resolveIndicatorHeightDp(VoicePanelConfig cfg, VoicePanelTheme.Dimensions dim) {
+        int base;
+        if (VoicePanelConfig.PAUSE_SIZE_S.equals(cfg.pauseSize)) {
+            base = 34;
+        } else if (VoicePanelConfig.PAUSE_SIZE_L.equals(cfg.pauseSize)) {
+            base = 50;
+        } else {
+            base = VoicePanelConfig.INDICATOR_CAPSULE.equals(cfg.indicatorStyle) ? 42 : 38;
+        }
+        float hScale = Math.max(VoicePanelConfig.HEIGHT_SCALE_MIN,
+                Math.min(VoicePanelConfig.HEIGHT_SCALE_MAX, cfg.heightScale)) / 100f;
+        return Math.max(28, Math.min(58, Math.round(base * (0.88f + 0.12f * hScale))));
+    }
+
+    private static void applyActionButtonAutoSize(TextView tv, int maxSp) {
+        int maxInt = Math.max(7, maxSp);
+        int minInt = Math.min(maxInt, 7);
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (maxInt > minInt) {
+                tv.setAutoSizeTextTypeUniformWithConfiguration(
+                        minInt, maxInt, 1, TypedValue.COMPLEX_UNIT_SP);
+            } else {
+                tv.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, maxInt);
+            }
+        } else {
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, maxInt);
+        }
+    }
+
     private static String resolveDynamicButtonLabel(
             Context ctx,
             VoicePanelConfig cfg,
@@ -1434,6 +1509,9 @@ public final class VoiceDictationOverlay {
     }
 
     private static String formatLanguageButtonLabel(Context ctx) {
+        if (VoiceSettings.PROVIDER_TINYASR.equals(VoiceSettings.getProvider(ctx))) {
+            return VoiceSettings.formatTinyAsrLangShort(VoiceSettings.getTinyAsrLanguage(ctx));
+        }
         String code = VoiceRuntime.getCurrentLanguageCodeForOverlay(ctx);
         return code.isEmpty() ? "Язык" : ("Язык: " + code);
     }
@@ -1621,7 +1699,10 @@ public final class VoiceDictationOverlay {
 
     private static String formatProviderShort(Context ctx, String provider) {
         if (VoiceSettings.PROVIDER_TINYASR.equals(provider)) {
-            return "TinyASR (" + TinyAsrModelManager.resolveEffectiveLanguage(ctx) + ")";
+            String lang = VoiceSettings.getTinyAsrLanguage(ctx);
+            if (VoiceSettings.TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(lang)) return "TinyASR \u00b7 Авто";
+            if (VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(lang)) return "TinyASR \u00b7 Раскл.";
+            return "TinyASR \u00b7 " + lang.toUpperCase(java.util.Locale.US);
         } else if (VoiceSettings.PROVIDER_ELEVENLABS.equals(provider)) {
             return "ElevenLabs";
         } else if (VoiceSettings.PROVIDER_DEEPGRAM.equals(provider)) {
@@ -1758,9 +1839,18 @@ public final class VoiceDictationOverlay {
                 if (modal == null) return;
 
                 int clamped = Math.max(0, Math.min(100, level));
+                float norm = clamped / 100f;
                 View wf = modal.findViewWithTag(TAG_WAVEFORM);
                 if (wf instanceof VoicePanelTheme.WaveformView) {
-                    ((VoicePanelTheme.WaveformView) wf).pushLevel(clamped / 100f);
+                    ((VoicePanelTheme.WaveformView) wf).pushLevel(norm);
+                }
+                View ind = modal.findViewWithTag(TAG_INDICATOR);
+                if (ind instanceof VoicePanelIndicator.LiveIndicatorView) {
+                    ((VoicePanelIndicator.LiveIndicatorView) ind).pushLevel(norm);
+                }
+                View aurora = modal.findViewWithTag(TAG_AURORA);
+                if (aurora instanceof VoicePanelIndicator.AuroraEdgeView) {
+                    ((VoicePanelIndicator.AuroraEdgeView) aurora).pushEnergy(norm);
                 }
                 View bar = modal.findViewWithTag(TAG_LEVEL);
                 if (bar instanceof ProgressBar) {
@@ -1799,6 +1889,15 @@ public final class VoiceDictationOverlay {
                 View icon = modal.findViewWithTag(TAG_PAUSE_ICON);
                 if (icon instanceof VoicePanelTheme.PausePlayIconView) {
                     ((VoicePanelTheme.PausePlayIconView) icon).setPaused(paused);
+                }
+                View ind = modal.findViewWithTag(TAG_INDICATOR);
+                if (ind instanceof VoicePanelIndicator.LiveIndicatorView) {
+                    ((VoicePanelIndicator.LiveIndicatorView) ind).setPaused(paused);
+                    ind.setContentDescription(paused ? "Продолжить диктовку" : "Пауза диктовки");
+                }
+                View aurora = modal.findViewWithTag(TAG_AURORA);
+                if (aurora instanceof VoicePanelIndicator.AuroraEdgeView) {
+                    ((VoicePanelIndicator.AuroraEdgeView) aurora).setPaused(paused);
                 }
                 View box = modal.findViewWithTag(TAG_PAUSE_BOX);
                 if (box != null) {
