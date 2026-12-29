@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-29T10:51:19",
-  "description": "## v2.1.0-beta.1 (2026-12-29)\n\n- **Live Dictation Panel Editor (Beta):** tap the pencil icon in the dictation panel (or long-press the background if the top bar is hidden) to pause recording and customize the panel live over your app.\n- **Custom Buttons & Two-Row Layout:** reorder, replace, remove, or add actions across both button rows (Select, Copy, Paste, Clear, Clear All, Language, Engine, Insert Target, Newline, Send, Punctuation, Word Backspace, Cancel, Done, Settings).\n- **Blocks, Size & Adaptive Landscape Mode:** toggle top bar, status, waveform, timer, and tools row; adjust panel height and pause button position/size; landscape automatically switches the editor to a 2-column split layout and preserves active sessions across screen rotation.\n- **Presets, Surfaces & Accents:** 4 presets (Standard, Minimal, Editor, One-Hand), 3 surface styles (Card, Liquid Glass with improved light-theme contrast, Capsule), and 6 accent colors, backed up in voice JSON backup plus a reset card in Gboard ASR Patches.",
-  "download_url": "https://github.com/ElectroUndead/Gboard-ASR-Standalone/releases/download/v2.1.0-beta.1/gboard-asr-standalone-2.1.0-beta.1.mpp",
-  "signature_download_url": "",
-  "version": "2.1.0-beta.1"
+    "created_at":  "2026-12-29T12:54:32",
+    "description":  "## v2.1.0-beta.2 (2026-12-29)\n\n- **Real SwiftKey-Style One-Hand Mode:** the One-Hand preset and Hand Mode selector (Full / Left / Right) now truly narrow the dictation panel (default 80%) and dock it to the right or left edge with a floating side rail (Expand to full width, Flip hand side, and Quick Size/Blocks) over a clean backdrop.\n- **Dynamic Live Panel Resizing:** drag the top grabber bar vertically to resize panel height smoothly in real time, drag the inner side edge horizontally in One-Hand mode to adjust width (or pull past 92% to snap back to full width), or fine-tune Width (70-100%), Height (75-135%), and Bottom Offset (0-64 dp) via continuous sliders in Blocks \u0026 Size.\n- **Directional Insert Indicators \u0026 Picker Polish:** insert target pills and buttons now show ↑ В поле (up toward the text field) and ↓ В окно (down toward the modal preview window), plus crisp monochrome vector icons in the action library grid and overflow-proof narrow top bar.",
+    "download_url":  "https://github.com/ElectroUndead/Gboard-ASR-Standalone/releases/download/v2.1.0-beta.2/gboard-asr-standalone-2.1.0-beta.2.mpp",
+    "signature_download_url":  "",
+    "version":  "2.1.0-beta.2"
 }

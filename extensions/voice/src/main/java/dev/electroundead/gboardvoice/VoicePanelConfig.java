@@ -13,14 +13,14 @@ import java.util.Objects;
 
 /**
  * Pure-Java data model for the customizable Gboard ASR dictation panel.
- * Keeps zero Android framework dependencies so every preset, mutation, and JSON
- * round-trip can be verified directly in JVM unit tests.
+ * Keeps zero Android framework dependencies so every preset, mutation, sizing bound,
+ * one-hand transition, and JSON round-trip can be verified directly in JVM unit tests.
  */
 public final class VoicePanelConfig {
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     public static final int MAX_ROW_ACTIONS = 6;
 
-    // Action IDs (15 real working Gboard ASR actions)
+    // Action IDs (16 real working Gboard ASR actions)
     public static final String ACTION_SELECT = "select";
     public static final String ACTION_COPY = "copy";
     public static final String ACTION_PASTE = "paste";
@@ -36,6 +36,7 @@ public final class VoicePanelConfig {
     public static final String ACTION_CANCEL = "cancel";
     public static final String ACTION_DONE = "done";
     public static final String ACTION_SETTINGS = "settings";
+    public static final String ACTION_ONE_HAND = "one_hand";
 
     // Presets
     public static final String PRESET_STANDARD = "standard";
@@ -48,7 +49,32 @@ public final class VoicePanelConfig {
             PRESET_STANDARD, PRESET_MINIMAL, PRESET_EDITOR, PRESET_ONE_HAND
     };
 
-    // Heights
+    // Hand modes (SwiftKey-style docking + side rail)
+    public static final String HAND_FULL = "full";
+    public static final String HAND_LEFT = "left";
+    public static final String HAND_RIGHT = "right";
+
+    public static final String[] HAND_MODE_IDS = {
+            HAND_FULL, HAND_LEFT, HAND_RIGHT
+    };
+
+    // Continuous sizing bounds
+    public static final int WIDTH_MIN = 70;
+    public static final int WIDTH_MAX = 100;
+    public static final int WIDTH_ONE_HAND_MAX = 86;
+    public static final int WIDTH_ONE_HAND_DEFAULT = 80;
+    public static final int WIDTH_DEFAULT = 100;
+
+    public static final int HEIGHT_SCALE_MIN = 75;
+    public static final int HEIGHT_SCALE_MAX = 135;
+    public static final int HEIGHT_SCALE_COMPACT = 82;
+    public static final int HEIGHT_SCALE_STANDARD = 100;
+    public static final int HEIGHT_SCALE_TALL = 122;
+
+    public static final int BOTTOM_OFFSET_MIN = 0;
+    public static final int BOTTOM_OFFSET_MAX = 64;
+
+    // Heights (kept for quick chips & legacy compatibility)
     public static final String HEIGHT_COMPACT = "compact";
     public static final String HEIGHT_STANDARD = "standard";
     public static final String HEIGHT_TALL = "tall";
@@ -120,15 +146,20 @@ public final class VoicePanelConfig {
             new ActionMeta(ACTION_CLEAR_ALL, "Очистить всё", "Очистить", false, false),
             new ActionMeta(ACTION_LANGUAGE, "Язык", "Язык", false, false),
             new ActionMeta(ACTION_ENGINE, "Движок", "Движок", false, false),
-            new ActionMeta(ACTION_INSERT_TARGET, "В поле / В окно", "В поле", false, false),
+            new ActionMeta(ACTION_INSERT_TARGET, "В поле / В окно", "\u2191 В поле", false, false),
             new ActionMeta(ACTION_NEWLINE, "Перенос строки", "\u21b5", true, false),
             new ActionMeta(ACTION_SEND, "Отправить", "Отправить", false, false),
             new ActionMeta(ACTION_PUNCTUATION, "Точка / Запятая", ". ,", false, false),
             new ActionMeta(ACTION_BACKSPACE_WORD, "Удалить слово", "\u232b", true, false),
+            new ActionMeta(ACTION_ONE_HAND, "Одна рука", "1 рука", false, false),
             new ActionMeta(ACTION_CANCEL, "Отмена", "Отмена", false, false),
             new ActionMeta(ACTION_DONE, "Готово", "Готово", false, true),
             new ActionMeta(ACTION_SETTINGS, "Настройки", "Настройки", false, false)
     };
+
+    public static String formatInsertTargetLabel(boolean directEditorInsert) {
+        return directEditorInsert ? "\u2191 В поле" : "\u2193 В окно";
+    }
 
     private static final Map<String, ActionMeta> ACTION_MAP = new LinkedHashMap<>();
 
@@ -140,6 +171,10 @@ public final class VoicePanelConfig {
 
     public String presetId = PRESET_STANDARD;
     public String heightPreset = HEIGHT_STANDARD;
+    public String handMode = HAND_FULL;
+    public int widthPercent = WIDTH_DEFAULT;
+    public int heightScale = HEIGHT_SCALE_STANDARD;
+    public int bottomOffsetDp = 0;
     public boolean showTopBar = true;
     public boolean showStatus = true;
     public boolean showWaveform = true;
@@ -172,6 +207,10 @@ public final class VoicePanelConfig {
         if (PRESET_MINIMAL.equals(id)) {
             presetId = PRESET_MINIMAL;
             heightPreset = HEIGHT_COMPACT;
+            heightScale = HEIGHT_SCALE_COMPACT;
+            handMode = HAND_FULL;
+            widthPercent = WIDTH_DEFAULT;
+            bottomOffsetDp = 0;
             showTopBar = true;
             showStatus = false;
             showWaveform = true;
@@ -185,6 +224,10 @@ public final class VoicePanelConfig {
         } else if (PRESET_EDITOR.equals(id)) {
             presetId = PRESET_EDITOR;
             heightPreset = HEIGHT_TALL;
+            heightScale = HEIGHT_SCALE_TALL;
+            handMode = HAND_FULL;
+            widthPercent = WIDTH_DEFAULT;
+            bottomOffsetDp = 0;
             showTopBar = true;
             showStatus = true;
             showWaveform = true;
@@ -201,6 +244,10 @@ public final class VoicePanelConfig {
         } else if (PRESET_ONE_HAND.equals(id)) {
             presetId = PRESET_ONE_HAND;
             heightPreset = HEIGHT_STANDARD;
+            heightScale = HEIGHT_SCALE_STANDARD;
+            handMode = HAND_RIGHT;
+            widthPercent = WIDTH_ONE_HAND_DEFAULT;
+            bottomOffsetDp = 0;
             showTopBar = true;
             showStatus = true;
             showWaveform = true;
@@ -215,6 +262,10 @@ public final class VoicePanelConfig {
         } else {
             presetId = PRESET_STANDARD;
             heightPreset = HEIGHT_STANDARD;
+            heightScale = HEIGHT_SCALE_STANDARD;
+            handMode = HAND_FULL;
+            widthPercent = WIDTH_DEFAULT;
+            bottomOffsetDp = 0;
             showTopBar = true;
             showStatus = true;
             showWaveform = true;
@@ -233,6 +284,10 @@ public final class VoicePanelConfig {
         VoicePanelConfig c = new VoicePanelConfig();
         c.presetId = this.presetId;
         c.heightPreset = this.heightPreset;
+        c.handMode = this.handMode;
+        c.widthPercent = this.widthPercent;
+        c.heightScale = this.heightScale;
+        c.bottomOffsetDp = this.bottomOffsetDp;
         c.showTopBar = this.showTopBar;
         c.showStatus = this.showStatus;
         c.showWaveform = this.showWaveform;
@@ -247,6 +302,80 @@ public final class VoicePanelConfig {
         c.row2.clear();
         c.row2.addAll(this.row2);
         return c;
+    }
+
+    public boolean isOneHand() {
+        return HAND_LEFT.equals(handMode) || HAND_RIGHT.equals(handMode);
+    }
+
+    public int effectiveWidthPercent() {
+        return isOneHand()
+                ? clamp(widthPercent, WIDTH_MIN, WIDTH_ONE_HAND_MAX)
+                : clamp(widthPercent, WIDTH_MIN, WIDTH_MAX);
+    }
+
+    public void setHandMode(String mode) {
+        String normalized = normalizeEnum(mode, HAND_MODE_IDS, HAND_FULL);
+        boolean wasOneHand = isOneHand();
+        handMode = normalized;
+        if (HAND_FULL.equals(normalized)) {
+            widthPercent = WIDTH_DEFAULT;
+        } else if (!wasOneHand || widthPercent > WIDTH_ONE_HAND_MAX) {
+            widthPercent = WIDTH_ONE_HAND_DEFAULT;
+        } else {
+            widthPercent = clamp(widthPercent, WIDTH_MIN, WIDTH_ONE_HAND_MAX);
+        }
+        markCustom();
+    }
+
+    public void toggleHandSide() {
+        if (HAND_RIGHT.equals(handMode)) {
+            handMode = HAND_LEFT;
+            widthPercent = clamp(widthPercent, WIDTH_MIN, WIDTH_ONE_HAND_MAX);
+            markCustom();
+        } else if (HAND_LEFT.equals(handMode)) {
+            handMode = HAND_RIGHT;
+            widthPercent = clamp(widthPercent, WIDTH_MIN, WIDTH_ONE_HAND_MAX);
+            markCustom();
+        } else {
+            setHandMode(HAND_RIGHT);
+        }
+    }
+
+    public void setWidthPercent(int pct) {
+        widthPercent = isOneHand()
+                ? clamp(pct, WIDTH_MIN, WIDTH_ONE_HAND_MAX)
+                : clamp(pct, WIDTH_MIN, WIDTH_MAX);
+    }
+
+    public void setHeightScale(int scale) {
+        heightScale = clamp(scale, HEIGHT_SCALE_MIN, HEIGHT_SCALE_MAX);
+        if (heightScale <= 90) {
+            heightPreset = HEIGHT_COMPACT;
+        } else if (heightScale >= 112) {
+            heightPreset = HEIGHT_TALL;
+        } else {
+            heightPreset = HEIGHT_STANDARD;
+        }
+    }
+
+    public void applyHeightPreset(String preset) {
+        heightPreset = normalizeEnum(preset, HEIGHT_IDS, HEIGHT_STANDARD);
+        heightScale = heightPresetToScale(heightPreset);
+    }
+
+    public void setBottomOffsetDp(int offsetDp) {
+        bottomOffsetDp = clamp(offsetDp, BOTTOM_OFFSET_MIN, BOTTOM_OFFSET_MAX);
+    }
+
+    public static int heightPresetToScale(String preset) {
+        if (HEIGHT_COMPACT.equals(preset)) return HEIGHT_SCALE_COMPACT;
+        if (HEIGHT_TALL.equals(preset)) return HEIGHT_SCALE_TALL;
+        return HEIGHT_SCALE_STANDARD;
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     public List<String> getRow(int rowIndex) {
@@ -306,6 +435,10 @@ public final class VoicePanelConfig {
             obj.put("v", SCHEMA_VERSION);
             obj.put("preset", presetId);
             obj.put("height", heightPreset);
+            obj.put("handMode", handMode);
+            obj.put("widthPct", effectiveWidthPercent());
+            obj.put("heightScale", heightScale);
+            obj.put("bottomOffsetDp", bottomOffsetDp);
             obj.put("showTopBar", showTopBar);
             obj.put("showStatus", showStatus);
             obj.put("showWaveform", showWaveform);
@@ -334,7 +467,25 @@ public final class VoicePanelConfig {
                 cfg.presetId = normalizePreset(obj.optString("preset", PRESET_CUSTOM));
             }
             if (obj.has("height")) {
-                cfg.heightPreset = normalizeEnum(obj.optString("height", HEIGHT_STANDARD), HEIGHT_IDS, HEIGHT_STANDARD);
+                cfg.applyHeightPreset(obj.optString("height", HEIGHT_STANDARD));
+            }
+            if (obj.has("heightScale")) {
+                cfg.setHeightScale(obj.optInt("heightScale", cfg.heightScale));
+            }
+            if (obj.has("handMode")) {
+                cfg.handMode = normalizeEnum(obj.optString("handMode", HAND_FULL), HAND_MODE_IDS, HAND_FULL);
+                if (cfg.isOneHand()) {
+                    cfg.widthPercent = WIDTH_ONE_HAND_DEFAULT;
+                }
+            } else if (PRESET_ONE_HAND.equals(cfg.presetId)) {
+                cfg.handMode = HAND_RIGHT;
+                cfg.widthPercent = WIDTH_ONE_HAND_DEFAULT;
+            }
+            if (obj.has("widthPct")) {
+                cfg.setWidthPercent(obj.optInt("widthPct", cfg.widthPercent));
+            }
+            if (obj.has("bottomOffsetDp")) {
+                cfg.setBottomOffsetDp(obj.optInt("bottomOffsetDp", 0));
             }
             if (obj.has("showTopBar")) cfg.showTopBar = obj.optBoolean("showTopBar", true);
             if (obj.has("showStatus")) cfg.showStatus = obj.optBoolean("showStatus", true);
@@ -416,6 +567,12 @@ public final class VoicePanelConfig {
         return "Стандарт";
     }
 
+    public static String getHandModeLabel(String mode) {
+        if (HAND_LEFT.equals(mode)) return "Левая";
+        if (HAND_RIGHT.equals(mode)) return "Правая";
+        return "Полная";
+    }
+
     public static String getHeightLabel(String heightPreset) {
         if (HEIGHT_COMPACT.equals(heightPreset)) return "Компактная";
         if (HEIGHT_TALL.equals(heightPreset)) return "Высокая";
@@ -460,13 +617,17 @@ public final class VoicePanelConfig {
         if (this == o) return true;
         if (!(o instanceof VoicePanelConfig)) return false;
         VoicePanelConfig that = (VoicePanelConfig) o;
-        return showTopBar == that.showTopBar
+        return widthPercent == that.widthPercent
+                && heightScale == that.heightScale
+                && bottomOffsetDp == that.bottomOffsetDp
+                && showTopBar == that.showTopBar
                 && showStatus == that.showStatus
                 && showWaveform == that.showWaveform
                 && showTimer == that.showTimer
                 && showToolsRow == that.showToolsRow
                 && Objects.equals(presetId, that.presetId)
                 && Objects.equals(heightPreset, that.heightPreset)
+                && Objects.equals(handMode, that.handMode)
                 && Objects.equals(pausePosition, that.pausePosition)
                 && Objects.equals(pauseSize, that.pauseSize)
                 && Objects.equals(surfaceStyle, that.surfaceStyle)
@@ -478,7 +639,8 @@ public final class VoicePanelConfig {
     @Override
     public int hashCode() {
         return Objects.hash(
-                presetId, heightPreset, showTopBar, showStatus, showWaveform, showTimer,
+                presetId, heightPreset, handMode, widthPercent, heightScale, bottomOffsetDp,
+                showTopBar, showStatus, showWaveform, showTimer,
                 showToolsRow, pausePosition, pauseSize, surfaceStyle, accentColor, row1, row2);
     }
 }

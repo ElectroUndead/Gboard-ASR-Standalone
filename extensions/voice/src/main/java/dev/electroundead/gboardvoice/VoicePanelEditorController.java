@@ -1,6 +1,7 @@
 package dev.electroundead.gboardvoice;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -12,6 +13,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -19,12 +21,13 @@ import java.util.List;
 
 /**
  * Live 3-tab editor controller embedded directly inside the dictation overlay.
- * Mutates an isolated draft copy of VoicePanelConfig and triggers real-time preview redraws.
+ * Supports SwiftKey-style one-hand docking, continuous width/height/bottom-offset sliders
+ * with real-time in-place preview updates, and two-row action customization.
  */
 final class VoicePanelEditorController {
-    private static final int TAB_BUTTONS = 0;
-    private static final int TAB_BLOCKS = 1;
-    private static final int TAB_STYLE = 2;
+    static final int TAB_BUTTONS = 0;
+    static final int TAB_BLOCKS = 1;
+    static final int TAB_STYLE = 2;
 
     private static final int PICKER_NONE = 0;
     private static final int PICKER_ADD = 1;
@@ -32,6 +35,7 @@ final class VoicePanelEditorController {
 
     interface Callbacks {
         void onDraftChanged();
+        void onLiveDimensionsChanged(VoicePanelConfig draft);
         void onSave(VoicePanelConfig config);
         void onCancel();
     }
@@ -46,8 +50,23 @@ final class VoicePanelEditorController {
     private int savedScrollY = 0;
 
     VoicePanelEditorController(VoicePanelConfig initial, Callbacks callbacks) {
+        this(initial, TAB_BUTTONS, callbacks);
+    }
+
+    VoicePanelEditorController(VoicePanelConfig initial, int initialTab, Callbacks callbacks) {
         this.draft = initial == null ? VoicePanelConfig.defaultConfig() : initial.copy();
+        this.activeTab = (initialTab >= TAB_BUTTONS && initialTab <= TAB_STYLE) ? initialTab : TAB_BUTTONS;
         this.callbacks = callbacks;
+    }
+
+    void openTab(int tab) {
+        if (tab < TAB_BUTTONS || tab > TAB_STYLE) return;
+        activeTab = tab;
+        savedScrollY = 0;
+        if (tab != TAB_BUTTONS) {
+            pickerMode = PICKER_NONE;
+        }
+        callbacks.onDraftChanged();
     }
 
     VoicePanelConfig getDraft() {
@@ -172,7 +191,7 @@ final class VoicePanelEditorController {
         tabRowLp.bottomMargin = VoicePanelTheme.dp(ctx, 8);
         dock.addView(tabRow, tabRowLp);
 
-        // 2. Scrollable tab body (capped height so live preview always fits comfortably above)
+        // 2. Scrollable tab body
         ScrollView bodyScroll = new ScrollView(ctx);
         bodyScroll.setVerticalScrollBarEnabled(true);
         bodyScroll.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
@@ -265,7 +284,6 @@ final class VoicePanelEditorController {
             body.addView(hiddenBanner, blp);
         }
 
-        // Validate selection against current row sizes
         if (selectedRow >= 0) {
             List<String> selList = draft.getRow(selectedRow);
             if (selectedIndex < 0 || selectedIndex >= selList.size()) {
@@ -292,6 +310,7 @@ final class VoicePanelEditorController {
             boolean canRemove = !(selectedRow == 1 && row.size() <= 1);
 
             TextView leftBtn = makeSmallControl(ctx, "\u2190", canLeft, false, p);
+            leftBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
             leftBtn.setContentDescription("Сдвинуть влево");
             leftBtn.setOnClickListener(v -> {
                 if (!canLeft) return;
@@ -302,6 +321,7 @@ final class VoicePanelEditorController {
             addWithMargin(ctrlRow, leftBtn, 0, VoicePanelTheme.dp(ctx, 34), 0.7f, 6, ctx);
 
             TextView rightBtn = makeSmallControl(ctx, "\u2192", canRight, false, p);
+            rightBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
             rightBtn.setContentDescription("Сдвинуть вправо");
             rightBtn.setOnClickListener(v -> {
                 if (!canRight) return;
@@ -353,7 +373,6 @@ final class VoicePanelEditorController {
             body.addView(hint);
         }
 
-        // Quick Add row buttons so user can always add even into an empty Row 1
         LinearLayout quickAdd = new LinearLayout(ctx);
         quickAdd.setOrientation(LinearLayout.HORIZONTAL);
         boolean canAddR1 = draft.row1.size() < VoicePanelConfig.MAX_ROW_ACTIONS;
@@ -391,7 +410,6 @@ final class VoicePanelEditorController {
         qalp.bottomMargin = VoicePanelTheme.dp(ctx, 6);
         body.addView(quickAdd, qalp);
 
-        // Action library grid (3 columns) when adding or replacing
         if (pickerMode != PICKER_NONE) {
             String title = pickerMode == PICKER_ADD
                     ? "Выберите кнопку для ряда " + (pickerTargetRow + 1) + ":"
@@ -412,24 +430,7 @@ final class VoicePanelEditorController {
                     }
                     final VoicePanelConfig.ActionMeta meta = actions[idx];
                     boolean alreadyInRow = targetRow.contains(meta.id);
-                    TextView chip = new TextView(ctx);
-                    chip.setText(alreadyInRow ? "\u2713 " + meta.shortLabel : meta.shortLabel);
-                    chip.setContentDescription("Библиотека: " + meta.label);
-                    chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-                    chip.setSingleLine(true);
-                    chip.setEllipsize(TextUtils.TruncateAt.END);
-                    chip.setGravity(Gravity.CENTER);
-                    chip.setTypeface(alreadyInRow ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
-                    chip.setTextColor(alreadyInRow ? p.subCol : p.fgCol);
-                    chip.setAlpha(alreadyInRow ? 0.55f : 1f);
-                    chip.setPadding(VoicePanelTheme.dp(ctx, 4), VoicePanelTheme.dp(ctx, 6),
-                            VoicePanelTheme.dp(ctx, 4), VoicePanelTheme.dp(ctx, 6));
-                    chip.setClickable(!alreadyInRow);
-                    chip.setFocusable(false);
-                    chip.setBackground(VoicePanelTheme.makeRipplePill(
-                            ctx,
-                            alreadyInRow ? p.previewBgCol : p.editorCardCol,
-                            p.editorStrokeCol, 1, 8, p.rippleCol));
+                    View chip = buildPickerChip(ctx, meta, alreadyInRow, p);
                     chip.setOnClickListener(v -> {
                         if (alreadyInRow) return;
                         v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -448,7 +449,7 @@ final class VoicePanelEditorController {
                             callbacks.onDraftChanged();
                         }
                     });
-                    addWithMargin(gridRow, chip, 0, VoicePanelTheme.dp(ctx, 32), 1f, c < cols - 1 ? 5 : 0, ctx);
+                    addWithMargin(gridRow, chip, 0, VoicePanelTheme.dp(ctx, 34), 1f, c < cols - 1 ? 5 : 0, ctx);
                 }
                 LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -458,21 +459,184 @@ final class VoicePanelEditorController {
         }
     }
 
+    static String pickerChipText(VoicePanelConfig.ActionMeta meta, boolean alreadyInRow) {
+        String base;
+        if (VoicePanelConfig.ACTION_NEWLINE.equals(meta.id)) {
+            base = "Перенос";
+        } else if (VoicePanelConfig.ACTION_BACKSPACE_WORD.equals(meta.id)) {
+            base = "Слово";
+        } else if (VoicePanelConfig.ACTION_PUNCTUATION.equals(meta.id)) {
+            base = "Знаки . ,";
+        } else {
+            base = meta.shortLabel;
+        }
+        return alreadyInRow ? "\u2713 " + base : base;
+    }
+
+    private View buildPickerChip(Context ctx, VoicePanelConfig.ActionMeta meta,
+                                 boolean alreadyInRow, VoicePanelTheme.Palette p) {
+        int fg = alreadyInRow ? p.subCol : p.fgCol;
+        boolean hasVectorIcon = VoicePanelConfig.ACTION_NEWLINE.equals(meta.id)
+                || VoicePanelConfig.ACTION_BACKSPACE_WORD.equals(meta.id);
+        if (hasVectorIcon) {
+            LinearLayout box = new LinearLayout(ctx);
+            box.setOrientation(LinearLayout.HORIZONTAL);
+            box.setGravity(Gravity.CENTER);
+            box.setContentDescription("Библиотека: " + meta.label);
+            box.setAlpha(alreadyInRow ? 0.55f : 1f);
+            box.setPadding(VoicePanelTheme.dp(ctx, 4), VoicePanelTheme.dp(ctx, 4),
+                    VoicePanelTheme.dp(ctx, 4), VoicePanelTheme.dp(ctx, 4));
+            box.setClickable(!alreadyInRow);
+            box.setFocusable(false);
+            box.setBackground(VoicePanelTheme.makeRipplePill(
+                    ctx,
+                    alreadyInRow ? p.previewBgCol : p.editorCardCol,
+                    p.editorStrokeCol, 1, 8, p.rippleCol));
+
+            if (alreadyInRow) {
+                TextView check = new TextView(ctx);
+                check.setText("\u2713");
+                check.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                check.setTextColor(fg);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.rightMargin = VoicePanelTheme.dp(ctx, 3);
+                box.addView(check, clp);
+            }
+
+            View iconView = VoicePanelConfig.ACTION_NEWLINE.equals(meta.id)
+                    ? new VoicePanelTheme.EnterIconView(ctx, fg)
+                    : new VoicePanelTheme.BackspaceIconView(ctx, fg);
+            int iconW = VoicePanelConfig.ACTION_NEWLINE.equals(meta.id) ? 16 : 18;
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    VoicePanelTheme.dp(ctx, iconW), VoicePanelTheme.dp(ctx, 13));
+            ilp.rightMargin = VoicePanelTheme.dp(ctx, 4);
+            box.addView(iconView, ilp);
+
+            TextView lbl = new TextView(ctx);
+            lbl.setText(pickerChipText(meta, false));
+            lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            lbl.setSingleLine(true);
+            lbl.setEllipsize(TextUtils.TruncateAt.END);
+            lbl.setTypeface(alreadyInRow ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
+            lbl.setTextColor(fg);
+            box.addView(lbl, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return box;
+        }
+
+        TextView chip = new TextView(ctx);
+        chip.setText(pickerChipText(meta, alreadyInRow));
+        chip.setContentDescription("Библиотека: " + meta.label);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        chip.setSingleLine(true);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
+        chip.setGravity(Gravity.CENTER);
+        chip.setTypeface(alreadyInRow ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
+        chip.setTextColor(fg);
+        chip.setAlpha(alreadyInRow ? 0.55f : 1f);
+        chip.setPadding(VoicePanelTheme.dp(ctx, 4), VoicePanelTheme.dp(ctx, 6),
+                VoicePanelTheme.dp(ctx, 4), VoicePanelTheme.dp(ctx, 6));
+        chip.setClickable(!alreadyInRow);
+        chip.setFocusable(false);
+        chip.setBackground(VoicePanelTheme.makeRipplePill(
+                ctx,
+                alreadyInRow ? p.previewBgCol : p.editorCardCol,
+                p.editorStrokeCol, 1, 8, p.rippleCol));
+        return chip;
+    }
+
     private void buildBlocksTab(Context ctx, LinearLayout body, VoicePanelTheme.Palette p) {
-        // Height preset
-        body.addView(makeSectionLabel(ctx, "Высота панели", p.subCol));
+        TextView dragHint = new TextView(ctx);
+        dragHint.setText("Можно тянуть верхнюю ручку панели вверх/вниз или внутренний край в режиме одной руки");
+        dragHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        dragHint.setTextColor(p.subCol);
+        dragHint.setPadding(VoicePanelTheme.dp(ctx, 2), 0, VoicePanelTheme.dp(ctx, 2), VoicePanelTheme.dp(ctx, 6));
+        body.addView(dragHint);
+
+        // 1. SwiftKey-style Hand Mode
+        body.addView(makeSectionLabel(ctx, "Режим одной руки", p.subCol));
+        body.addView(makeSegmentedRow(ctx,
+                VoicePanelConfig.HAND_MODE_IDS,
+                new String[]{"Полная", "Левая", "Правая"},
+                draft.handMode,
+                p,
+                val -> {
+                    draft.setHandMode(val);
+                    callbacks.onDraftChanged();
+                }));
+
+        // 2. Continuous Width slider
+        final int maxWidth = draft.isOneHand() ? VoicePanelConfig.WIDTH_ONE_HAND_MAX : VoicePanelConfig.WIDTH_MAX;
+        final int curWidth = draft.effectiveWidthPercent();
+        body.addView(makeSliderRow(
+                ctx,
+                "Ширина панели",
+                "Ползунок ширины панели",
+                VoicePanelConfig.WIDTH_MIN,
+                maxWidth,
+                curWidth,
+                "%",
+                p,
+                val -> {
+                    draft.setWidthPercent(val);
+                    callbacks.onLiveDimensionsChanged(draft);
+                },
+                () -> {
+                    draft.markCustom();
+                    callbacks.onDraftChanged();
+                }));
+
+        // 3. Continuous Height slider + quick chips
+        body.addView(makeSliderRow(
+                ctx,
+                "Высота панели",
+                "Ползунок высоты панели",
+                VoicePanelConfig.HEIGHT_SCALE_MIN,
+                VoicePanelConfig.HEIGHT_SCALE_MAX,
+                draft.heightScale,
+                "%",
+                p,
+                val -> {
+                    draft.setHeightScale(val);
+                    callbacks.onLiveDimensionsChanged(draft);
+                },
+                () -> {
+                    draft.markCustom();
+                    callbacks.onDraftChanged();
+                }));
+
         body.addView(makeSegmentedRow(ctx,
                 VoicePanelConfig.HEIGHT_IDS,
                 new String[]{"Компактная", "Стандартная", "Высокая"},
                 draft.heightPreset,
                 p,
                 val -> {
-                    draft.heightPreset = val;
+                    draft.applyHeightPreset(val);
                     draft.markCustom();
                     callbacks.onDraftChanged();
                 }));
 
-        // Pause position & size side by side
+        // 4. Continuous Bottom Lift slider
+        body.addView(makeSliderRow(
+                ctx,
+                "Отступ снизу",
+                "Ползунок отступа снизу",
+                VoicePanelConfig.BOTTOM_OFFSET_MIN,
+                VoicePanelConfig.BOTTOM_OFFSET_MAX,
+                draft.bottomOffsetDp,
+                " dp",
+                p,
+                val -> {
+                    draft.setBottomOffsetDp(val);
+                    callbacks.onLiveDimensionsChanged(draft);
+                },
+                () -> {
+                    draft.markCustom();
+                    callbacks.onDraftChanged();
+                }));
+
+        // 5. Pause position & size
         body.addView(makeSectionLabel(ctx, "Кнопка паузы: позиция", p.subCol));
         body.addView(makeSegmentedRow(ctx,
                 VoicePanelConfig.PAUSE_POS_IDS,
@@ -497,7 +661,7 @@ final class VoicePanelEditorController {
                     callbacks.onDraftChanged();
                 }));
 
-        // Block toggles in 2 compact rows
+        // 6. Block toggles
         body.addView(makeSectionLabel(ctx, "Видимые блоки", p.subCol));
 
         LinearLayout tRow1 = new LinearLayout(ctx);
@@ -549,8 +713,83 @@ final class VoicePanelEditorController {
         }
     }
 
+    private interface IntCallback {
+        void onValue(int value);
+    }
+
+    private View makeSliderRow(
+            Context ctx,
+            String title,
+            String contentDesc,
+            int minVal,
+            int maxVal,
+            int currentVal,
+            String unit,
+            VoicePanelTheme.Palette p,
+            IntCallback onLive,
+            Runnable onCommit) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView lbl = new TextView(ctx);
+        lbl.setText(title);
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        lbl.setTypeface(Typeface.DEFAULT_BOLD);
+        lbl.setTextColor(p.subCol);
+        header.addView(lbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView valTv = new TextView(ctx);
+        valTv.setText(currentVal + unit);
+        valTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        valTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        valTv.setTextColor(p.accentFill);
+        header.addView(valTv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        int span = Math.max(1, maxVal - minVal);
+        SeekBar sb = new SeekBar(ctx);
+        sb.setContentDescription(contentDesc);
+        sb.setMax(span);
+        sb.setProgress(Math.max(0, Math.min(span, currentVal - minVal)));
+        sb.setThumbTintList(ColorStateList.valueOf(p.accentFill));
+        sb.setProgressTintList(ColorStateList.valueOf(p.accentFill));
+        sb.setProgressBackgroundTintList(ColorStateList.valueOf(p.editorStrokeCol));
+        sb.setPadding(VoicePanelTheme.dp(ctx, 6), VoicePanelTheme.dp(ctx, 4),
+                VoicePanelTheme.dp(ctx, 6), VoicePanelTheme.dp(ctx, 4));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int v = minVal + progress;
+                valTv.setText(v + unit);
+                if (fromUser) {
+                    onLive.onValue(v);
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+                seekBar.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                onCommit.run();
+            }
+        });
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, VoicePanelTheme.dp(ctx, 30));
+        sbLp.bottomMargin = VoicePanelTheme.dp(ctx, 4);
+        box.addView(sb, sbLp);
+        return box;
+    }
+
     private void buildStyleTab(Context ctx, LinearLayout body, VoicePanelTheme.Palette p) {
-        // 4 Presets in 2x2 grid
         body.addView(makeSectionLabel(ctx, "Стартовые пресеты", p.subCol));
         for (int row = 0; row < 2; row++) {
             LinearLayout prRow = new LinearLayout(ctx);
@@ -588,7 +827,6 @@ final class VoicePanelEditorController {
             body.addView(prRow, prLp);
         }
 
-        // Surface style
         body.addView(makeSectionLabel(ctx, "Стиль поверхности", p.subCol));
         body.addView(makeSegmentedRow(ctx,
                 VoicePanelConfig.SURFACE_IDS,
@@ -601,7 +839,6 @@ final class VoicePanelEditorController {
                     callbacks.onDraftChanged();
                 }));
 
-        // Accent colors (2 rows x 3 chips with color dots)
         body.addView(makeSectionLabel(ctx, "Акцентный цвет", p.subCol));
         for (int row = 0; row < 2; row++) {
             LinearLayout acRow = new LinearLayout(ctx);

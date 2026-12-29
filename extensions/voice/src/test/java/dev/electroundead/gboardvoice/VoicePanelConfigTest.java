@@ -14,6 +14,11 @@ public class VoicePanelConfigTest {
         VoicePanelConfig cfg = VoicePanelConfig.defaultConfig();
         assertEquals(VoicePanelConfig.PRESET_STANDARD, cfg.presetId);
         assertEquals(VoicePanelConfig.HEIGHT_STANDARD, cfg.heightPreset);
+        assertEquals(VoicePanelConfig.HAND_FULL, cfg.handMode);
+        assertEquals(100, cfg.widthPercent);
+        assertEquals(100, cfg.heightScale);
+        assertEquals(0, cfg.bottomOffsetDp);
+        assertFalse(cfg.isOneHand());
         assertTrue(cfg.showTopBar);
         assertTrue(cfg.showStatus);
         assertTrue(cfg.showWaveform);
@@ -39,10 +44,12 @@ public class VoicePanelConfigTest {
     }
 
     @Test
-    public void presetsProduceDistinctValidLayouts() {
+    public void presetsProduceDistinctValidLayoutsAndRealOneHandDocking() {
         VoicePanelConfig minimal = VoicePanelConfig.fromPreset(VoicePanelConfig.PRESET_MINIMAL);
         assertEquals(VoicePanelConfig.PRESET_MINIMAL, minimal.presetId);
         assertEquals(VoicePanelConfig.HEIGHT_COMPACT, minimal.heightPreset);
+        assertEquals(VoicePanelConfig.HEIGHT_SCALE_COMPACT, minimal.heightScale);
+        assertFalse(minimal.isOneHand());
         assertFalse(minimal.showToolsRow);
         assertFalse(minimal.showStatus);
         assertEquals(VoicePanelConfig.PAUSE_POS_CENTER, minimal.pausePosition);
@@ -52,11 +59,16 @@ public class VoicePanelConfigTest {
         VoicePanelConfig editor = VoicePanelConfig.fromPreset(VoicePanelConfig.PRESET_EDITOR);
         assertEquals(VoicePanelConfig.PRESET_EDITOR, editor.presetId);
         assertEquals(VoicePanelConfig.HEIGHT_TALL, editor.heightPreset);
+        assertEquals(VoicePanelConfig.HEIGHT_SCALE_TALL, editor.heightScale);
+        assertFalse(editor.isOneHand());
         assertTrue(editor.row1.contains(VoicePanelConfig.ACTION_PASTE));
         assertTrue(editor.row2.contains(VoicePanelConfig.ACTION_LANGUAGE));
 
         VoicePanelConfig oneHand = VoicePanelConfig.fromPreset(VoicePanelConfig.PRESET_ONE_HAND);
         assertEquals(VoicePanelConfig.PRESET_ONE_HAND, oneHand.presetId);
+        assertTrue(oneHand.isOneHand());
+        assertEquals(VoicePanelConfig.HAND_RIGHT, oneHand.handMode);
+        assertEquals(VoicePanelConfig.WIDTH_ONE_HAND_DEFAULT, oneHand.widthPercent);
         assertEquals(VoicePanelConfig.PAUSE_POS_RIGHT, oneHand.pausePosition);
         assertEquals(VoicePanelConfig.PAUSE_SIZE_L, oneHand.pauseSize);
         assertEquals(VoicePanelConfig.SURFACE_GLASS, oneHand.surfaceStyle);
@@ -64,27 +76,78 @@ public class VoicePanelConfigTest {
     }
 
     @Test
-    public void jsonRoundTripPreservesAllFields() {
+    public void oneHandTransitionsAndSizingBoundsClampSafely() {
+        VoicePanelConfig cfg = VoicePanelConfig.defaultConfig();
+
+        cfg.setHandMode(VoicePanelConfig.HAND_RIGHT);
+        assertTrue(cfg.isOneHand());
+        assertEquals(VoicePanelConfig.HAND_RIGHT, cfg.handMode);
+        assertEquals(VoicePanelConfig.WIDTH_ONE_HAND_DEFAULT, cfg.widthPercent);
+
+        cfg.setWidthPercent(74);
+        assertEquals(74, cfg.effectiveWidthPercent());
+        cfg.setWidthPercent(99); // capped in one-hand mode to keep SwiftKey side rail visible
+        assertEquals(VoicePanelConfig.WIDTH_ONE_HAND_MAX, cfg.effectiveWidthPercent());
+
+        cfg.setWidthPercent(76);
+        cfg.toggleHandSide();
+        assertEquals(VoicePanelConfig.HAND_LEFT, cfg.handMode);
+        assertEquals(76, cfg.effectiveWidthPercent());
+
+        cfg.setHandMode(VoicePanelConfig.HAND_FULL);
+        assertFalse(cfg.isOneHand());
+        assertEquals(100, cfg.widthPercent);
+
+        cfg.setHeightScale(60);
+        assertEquals(VoicePanelConfig.HEIGHT_SCALE_MIN, cfg.heightScale);
+        assertEquals(VoicePanelConfig.HEIGHT_COMPACT, cfg.heightPreset);
+
+        cfg.setHeightScale(160);
+        assertEquals(VoicePanelConfig.HEIGHT_SCALE_MAX, cfg.heightScale);
+        assertEquals(VoicePanelConfig.HEIGHT_TALL, cfg.heightPreset);
+
+        cfg.setHeightScale(102);
+        assertEquals(102, cfg.heightScale);
+        assertEquals(VoicePanelConfig.HEIGHT_STANDARD, cfg.heightPreset);
+
+        cfg.setBottomOffsetDp(99);
+        assertEquals(VoicePanelConfig.BOTTOM_OFFSET_MAX, cfg.bottomOffsetDp);
+        cfg.setBottomOffsetDp(-10);
+        assertEquals(0, cfg.bottomOffsetDp);
+    }
+
+    @Test
+    public void jsonRoundTripAndLegacyV1MigrationPreserveAllFields() {
         VoicePanelConfig original = VoicePanelConfig.fromPreset(VoicePanelConfig.PRESET_EDITOR);
+        original.setHandMode(VoicePanelConfig.HAND_LEFT);
+        original.setWidthPercent(78);
+        original.setHeightScale(116);
+        original.setBottomOffsetDp(24);
         original.showTopBar = false;
         original.showTimer = false;
         original.pausePosition = VoicePanelConfig.PAUSE_POS_LEFT;
         original.pauseSize = VoicePanelConfig.PAUSE_SIZE_S;
         original.surfaceStyle = VoicePanelConfig.SURFACE_GLASS;
         original.accentColor = VoicePanelConfig.ACCENT_VIOLET;
+        original.addAction(0, VoicePanelConfig.ACTION_ONE_HAND);
         original.markCustom();
 
         String json = original.toJson();
         VoicePanelConfig restored = VoicePanelConfig.fromJson(json);
 
         assertEquals(original, restored);
-        assertEquals(VoicePanelConfig.PRESET_CUSTOM, restored.presetId);
-        assertFalse(restored.showTopBar);
-        assertFalse(restored.showTimer);
-        assertEquals(VoicePanelConfig.PAUSE_POS_LEFT, restored.pausePosition);
-        assertEquals(VoicePanelConfig.PAUSE_SIZE_S, restored.pauseSize);
-        assertEquals(VoicePanelConfig.SURFACE_GLASS, restored.surfaceStyle);
-        assertEquals(VoicePanelConfig.ACCENT_VIOLET, restored.accentColor);
+        assertEquals(VoicePanelConfig.HAND_LEFT, restored.handMode);
+        assertEquals(78, restored.widthPercent);
+        assertEquals(116, restored.heightScale);
+        assertEquals(24, restored.bottomOffsetDp);
+        assertTrue(restored.row1.contains(VoicePanelConfig.ACTION_ONE_HAND));
+
+        // Legacy v1 JSON without handMode/widthPct/heightScale migrates cleanly
+        String legacyOneHand = "{\"v\":1,\"preset\":\"one_hand\",\"height\":\"tall\"}";
+        VoicePanelConfig migrated = VoicePanelConfig.fromJson(legacyOneHand);
+        assertEquals(VoicePanelConfig.HAND_RIGHT, migrated.handMode);
+        assertEquals(VoicePanelConfig.WIDTH_ONE_HAND_DEFAULT, migrated.widthPercent);
+        assertEquals(VoicePanelConfig.HEIGHT_SCALE_TALL, migrated.heightScale);
     }
 
     @Test
@@ -96,6 +159,10 @@ public class VoicePanelConfigTest {
         String hostile = "{"
                 + "\"preset\":\"unknown_preset\","
                 + "\"height\":\"giant\","
+                + "\"handMode\":\"upside_down\","
+                + "\"widthPct\":15,"
+                + "\"heightScale\":500,"
+                + "\"bottomOffsetDp\":999,"
                 + "\"pausePos\":\"floating\","
                 + "\"pauseSize\":\"xxl\","
                 + "\"surface\":\"wood\","
@@ -105,7 +172,10 @@ public class VoicePanelConfigTest {
                 + "}";
         VoicePanelConfig parsed = VoicePanelConfig.fromJson(hostile);
         assertEquals(VoicePanelConfig.PRESET_CUSTOM, parsed.presetId);
-        assertEquals(VoicePanelConfig.HEIGHT_STANDARD, parsed.heightPreset);
+        assertEquals(VoicePanelConfig.HAND_FULL, parsed.handMode);
+        assertEquals(VoicePanelConfig.WIDTH_MIN, parsed.widthPercent);
+        assertEquals(VoicePanelConfig.HEIGHT_SCALE_MAX, parsed.heightScale);
+        assertEquals(VoicePanelConfig.BOTTOM_OFFSET_MAX, parsed.bottomOffsetDp);
         assertEquals(VoicePanelConfig.PAUSE_POS_RIGHT, parsed.pausePosition);
         assertEquals(VoicePanelConfig.PAUSE_SIZE_M, parsed.pauseSize);
         assertEquals(VoicePanelConfig.SURFACE_CARD, parsed.surfaceStyle);
@@ -118,32 +188,27 @@ public class VoicePanelConfigTest {
     public void rowMutationsRespectBoundsLockoutGuardAndMarkCustom() {
         VoicePanelConfig cfg = VoicePanelConfig.defaultConfig();
 
-        // Shift right then left
         int moved = cfg.moveAction(0, 0, 1);
         assertEquals(1, moved);
         assertEquals(VoicePanelConfig.ACTION_SELECT, cfg.row1.get(1));
         assertEquals(VoicePanelConfig.PRESET_CUSTOM, cfg.presetId);
-        assertEquals(1, cfg.moveAction(0, 1, 99)); // out of bounds no-op
+        assertEquals(1, cfg.moveAction(0, 1, 99));
 
-        // Replace action and reject duplicate in same row
         assertTrue(cfg.replaceAction(0, 0, VoicePanelConfig.ACTION_PASTE));
         assertEquals(VoicePanelConfig.ACTION_PASTE, cfg.row1.get(0));
         assertFalse(cfg.replaceAction(0, 0, VoicePanelConfig.ACTION_SELECT));
 
-        // Add up to MAX_ROW_ACTIONS (6), reject duplicates and 7th item
         assertFalse(cfg.addAction(0, VoicePanelConfig.ACTION_PASTE));
         assertTrue(cfg.addAction(0, VoicePanelConfig.ACTION_SEND));
         assertTrue(cfg.addAction(0, VoicePanelConfig.ACTION_LANGUAGE));
         assertEquals(6, cfg.row1.size());
         assertFalse(cfg.addAction(0, VoicePanelConfig.ACTION_SETTINGS));
 
-        // Row 1 can be emptied completely
         while (!cfg.row1.isEmpty()) {
             assertTrue(cfg.removeAction(0, 0));
         }
         assertTrue(cfg.row1.isEmpty());
 
-        // Row 2 cannot remove its last remaining button (anti-lockout)
         assertTrue(cfg.removeAction(1, 0));
         assertTrue(cfg.removeAction(1, 0));
         assertEquals(1, cfg.row2.size());
@@ -158,6 +223,15 @@ public class VoicePanelConfigTest {
         b.removeAction(0, 0);
         assertNotEquals(a.row1, b.row1);
         assertEquals("Одна рука · Жидкое стекло · Изумруд", a.describeSummary());
+        assertEquals("\u2191 В поле", VoicePanelConfig.formatInsertTargetLabel(true));
+        assertEquals("\u2193 В окно", VoicePanelConfig.formatInsertTargetLabel(false));
+        assertEquals("\u2191 В поле", VoicePanelConfig.getActionMeta(VoicePanelConfig.ACTION_INSERT_TARGET).shortLabel);
+        assertEquals("Перенос", VoicePanelEditorController.pickerChipText(
+                VoicePanelConfig.getActionMeta(VoicePanelConfig.ACTION_NEWLINE), false));
+        assertEquals("\u2713 Слово", VoicePanelEditorController.pickerChipText(
+                VoicePanelConfig.getActionMeta(VoicePanelConfig.ACTION_BACKSPACE_WORD), true));
+        assertEquals("Знаки . ,", VoicePanelEditorController.pickerChipText(
+                VoicePanelConfig.getActionMeta(VoicePanelConfig.ACTION_PUNCTUATION), false));
     }
 
     @Test

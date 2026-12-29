@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.1.0-beta.2 (2026-12-29)
+
+- **Real SwiftKey-Style One-Hand Mode:** narrow docked panel (Full / Left / Right, default 80%) with a floating side rail (Expand, Flip hand, Size & Blocks) over a clean backdrop.
+- **Dynamic Live Panel Resizing:** drag the top grabber bar for height (75-135%), drag the inner edge in One-Hand mode for width (or pull past 92% to expand), or use continuous Width / Height / Bottom Offset sliders in Blocks & Size.
+- **Directional Insert Arrows & Editor Polish:** updated insert indicators to ↑ В поле / ↓ В окно, added vector icons to the action picker, added the optional One-Hand toggle action, and fixed PopupWindow re-entrancy during drag gestures.
+
 ## [2.1.0-beta.1] - 2026-12-29
 
 ### Added

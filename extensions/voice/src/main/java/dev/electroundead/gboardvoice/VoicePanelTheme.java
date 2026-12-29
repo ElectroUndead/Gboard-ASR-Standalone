@@ -14,8 +14,9 @@ import android.graphics.drawable.RippleDrawable;
 import android.view.View;
 
 /**
- * Palette, surface styling, ripple drawables, and monochrome vector icons for the
- * customizable Gboard ASR dictation panel.
+ * Palette, continuous dimensions, surface styling, ripple drawables, and monochrome
+ * vector icons for the customizable Gboard ASR dictation panel (including SwiftKey-style
+ * one-handed side rail controls).
  */
 final class VoicePanelTheme {
     static final int COLOR_REC_RED = 0xFFEF4444;
@@ -148,7 +149,6 @@ final class VoicePanelTheme {
         int editorStrokeCol = dark ? 0xFF313545 : 0xFFD6DCE6;
 
         if (VoicePanelConfig.SURFACE_GLASS.equals(cfg.surfaceStyle)) {
-            // Frosted translucent liquid-glass surface with specular top-left gradient & crystal rim
             int bgCol = dark ? 0xBF2E4366 : 0xE3F2F8FF;
             int bgColMid = dark ? 0xB3162238 : 0xD4DCEEFF;
             int bgColEnd = dark ? 0xC40D1524 : 0xDEC8DDF8;
@@ -162,7 +162,6 @@ final class VoicePanelTheme {
         }
 
         if (VoicePanelConfig.SURFACE_CAPSULE.equals(cfg.surfaceStyle)) {
-            // Floating pill island: visibly inset, deeply rounded corners, accent ring, pill buttons
             int bgCol = dark ? blendColors(0xFF1D2233, accentFill, 0.16f) : 0xFFFFFFFF;
             int bgColMid = dark ? 0xFF191D2C : 0xFFFAFCFF;
             int bgColEnd = dark ? 0xFF121520 : blendColors(0xFFF0F4FA, accentFill, 0.08f);
@@ -175,7 +174,6 @@ final class VoicePanelTheme {
                     30, 22, 2, 16, 10, true, editorBgCol, editorCardCol, editorStrokeCol);
         }
 
-        // Standard docked card surface: full-width opaque sheet, flat bottom, rectangular rounded keys
         int bgCol = dark ? 0xFF16181F : 0xFFF4F6FA;
         int cardCol = dark ? 0xFF232631 : 0xFFFFFFFF;
         int strokeCol = dark ? 0xFF313545 : 0xFFD6DCE6;
@@ -186,17 +184,38 @@ final class VoicePanelTheme {
     }
 
     static Dimensions resolveDimensions(VoicePanelConfig cfg) {
-        int pauseDp = 48;
-        if (VoicePanelConfig.PAUSE_SIZE_S.equals(cfg.pauseSize)) pauseDp = 40;
-        else if (VoicePanelConfig.PAUSE_SIZE_L.equals(cfg.pauseSize)) pauseDp = 58;
+        float hScale = Math.max(VoicePanelConfig.HEIGHT_SCALE_MIN,
+                Math.min(VoicePanelConfig.HEIGHT_SCALE_MAX, cfg.heightScale)) / 100f;
+        int effWidth = cfg.effectiveWidthPercent();
+        boolean narrow = cfg.isOneHand() || effWidth <= 86;
 
-        if (VoicePanelConfig.HEIGHT_COMPACT.equals(cfg.heightPreset)) {
-            return new Dimensions(12, 6, 6, 4, 5, 42, 18, 112, 28, pauseDp, 30, 35, 6);
-        }
-        if (VoicePanelConfig.HEIGHT_TALL.equals(cfg.heightPreset)) {
-            return new Dimensions(14, 14, 12, 10, 10, 72, 24, 140, 44, pauseDp, 40, 45, 9);
-        }
-        return new Dimensions(14, 10, 10, 6, 8, 52, 20, 128, 38, pauseDp, 34, 40, 8);
+        int basePauseDp = 48;
+        if (VoicePanelConfig.PAUSE_SIZE_S.equals(cfg.pauseSize)) basePauseDp = 40;
+        else if (VoicePanelConfig.PAUSE_SIZE_L.equals(cfg.pauseSize)) basePauseDp = 58;
+        int pauseDp = Math.max(36, Math.min(64, Math.round(basePauseDp * (0.88f + 0.12f * hScale))));
+
+        int padH = narrow ? 10 : 14;
+        int padTop = scaleInt(10, hScale, 5, 16);
+        int padBottom = scaleInt(10, hScale, 6, 16);
+        int centerTopGap = scaleInt(6, hScale, 3, 12);
+        int centerBottomGap = scaleInt(8, hScale, 4, 14);
+        int previewHeightDp = scaleInt(52, hScale, 36, 86);
+        int statusHeightDp = scaleInt(20, hScale, 16, 26);
+        int baseWaveW = scaleInt(128, hScale, 108, 144);
+        int waveWidthDp = Math.max(82, Math.round(baseWaveW * (narrow ? (effWidth / 100f) : 1f)));
+        int waveHeightDp = scaleInt(38, hScale, 26, 48);
+        int row1HeightDp = scaleInt(34, hScale, 27, 46);
+        int row2HeightDp = scaleInt(40, hScale, 33, 52);
+        int rowGapDp = scaleInt(8, hScale, 5, 11);
+
+        return new Dimensions(
+                padH, padTop, padBottom, centerTopGap, centerBottomGap,
+                previewHeightDp, statusHeightDp, waveWidthDp, waveHeightDp,
+                pauseDp, row1HeightDp, row2HeightDp, rowGapDp);
+    }
+
+    private static int scaleInt(int base, float scale, int min, int max) {
+        return Math.max(min, Math.min(max, Math.round(base * scale)));
     }
 
     private static int resolveAccentFill(String accentId) {
@@ -346,7 +365,6 @@ final class VoicePanelTheme {
             float cx = w / 2f;
             float cy = h / 2f;
             float s = 6.2f * d;
-            // Diagonal pencil body + tip at bottom-left
             path.reset();
             path.moveTo(cx - s, cy + s);
             path.lineTo(cx - s * 0.72f, cy + s * 0.12f);
@@ -354,7 +372,6 @@ final class VoicePanelTheme {
             path.lineTo(cx + s, cy - s * 0.42f);
             path.lineTo(cx - s * 0.12f, cy + s * 0.72f);
             path.close();
-            // Eraser collar line
             path.moveTo(cx + s * 0.12f, cy - s * 0.70f);
             path.lineTo(cx + s * 0.70f, cy - s * 0.12f);
             canvas.drawPath(path, stroke);
@@ -435,13 +452,18 @@ final class VoicePanelTheme {
             if (w <= 0 || h <= 0) return;
             float cx = w / 2f;
             float cy = h / 2f;
-            float iw = 16f * d;
-            float ih = 11f * d;
+            float baseW = 16f * d;
+            float baseH = 11f * d;
+            float pad = 2f * d;
+            float scale = Math.min(1f, Math.min(Math.max(4f, w - pad) / baseW, Math.max(4f, h - pad) / baseH));
+            float iw = baseW * scale;
+            float ih = baseH * scale;
+            paint.setStrokeWidth(Math.max(1.6f, 2.0f * d * Math.max(0.75f, scale)));
             float left = cx - iw / 2f;
             float right = cx + iw / 2f;
             float top = cy - ih / 2f;
             float midY = cy + ih * 0.22f;
-            float head = 4.2f * d;
+            float head = 4.2f * d * scale;
 
             path.reset();
             path.moveTo(right, top);
@@ -476,13 +498,18 @@ final class VoicePanelTheme {
             if (w <= 0 || h <= 0) return;
             float cx = w / 2f;
             float cy = h / 2f;
-            float iw = 19f * d;
-            float ih = 13f * d;
+            float baseW = 19f * d;
+            float baseH = 13f * d;
+            float pad = 2f * d;
+            float scale = Math.min(1f, Math.min(Math.max(4f, w - pad) / baseW, Math.max(4f, h - pad) / baseH));
+            float iw = baseW * scale;
+            float ih = baseH * scale;
+            paint.setStrokeWidth(Math.max(1.6f, 2.0f * d * Math.max(0.75f, scale)));
             float left = cx - iw / 2f;
             float right = cx + iw / 2f;
             float top = cy - ih / 2f;
             float bottom = cy + ih / 2f;
-            float tipX = left + 5.2f * d;
+            float tipX = left + 5.2f * d * scale;
 
             path.reset();
             path.moveTo(left, cy);
@@ -492,12 +519,144 @@ final class VoicePanelTheme {
             path.lineTo(tipX, bottom);
             path.close();
 
-            float xCx = cx + 2.0f * d;
-            float xR = 2.8f * d;
+            float xCx = cx + 2.0f * d * scale;
+            float xR = 2.8f * d * scale;
             path.moveTo(xCx - xR, cy - xR);
             path.lineTo(xCx + xR, cy + xR);
             path.moveTo(xCx + xR, cy - xR);
             path.lineTo(xCx - xR, cy + xR);
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    /** SwiftKey-style expand-to-full-width diagonal outward arrows icon. */
+    static final class ExpandFullIconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final float d;
+
+        ExpandFullIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, 1.9f * d));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float r = 6.5f * d;
+            float head = 4.2f * d;
+
+            path.reset();
+            // Top-right outward arrow
+            path.moveTo(cx + 1.4f * d, cy - 1.4f * d);
+            path.lineTo(cx + r, cy - r);
+            path.moveTo(cx + r - head, cy - r);
+            path.lineTo(cx + r, cy - r);
+            path.lineTo(cx + r, cy - r + head);
+            // Bottom-left outward arrow
+            path.moveTo(cx - 1.4f * d, cy + 1.4f * d);
+            path.lineTo(cx - r, cy + r);
+            path.moveTo(cx - r + head, cy + r);
+            path.lineTo(cx - r, cy + r);
+            path.lineTo(cx - r, cy + r - head);
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    /** SwiftKey-style flip-hand directional arrow (left when docked right, right when docked left). */
+    static final class FlipHandIconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final float d;
+        private final boolean pointLeft;
+
+        FlipHandIconView(Context ctx, int color, boolean pointLeft) {
+            super(ctx);
+            this.pointLeft = pointLeft;
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, 2.0f * d));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float half = 6.8f * d;
+            float head = 4.8f * d;
+
+            path.reset();
+            if (pointLeft) {
+                float tip = cx - half;
+                path.moveTo(cx + half, cy);
+                path.lineTo(tip, cy);
+                path.moveTo(tip + head, cy - head);
+                path.lineTo(tip, cy);
+                path.lineTo(tip + head, cy + head);
+            } else {
+                float tip = cx + half;
+                path.moveTo(cx - half, cy);
+                path.lineTo(tip, cy);
+                path.moveTo(tip - head, cy - head);
+                path.lineTo(tip, cy);
+                path.lineTo(tip - head, cy + head);
+            }
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    /** Vertical resize icon (↕) for opening size/layout controls directly from the side rail. */
+    static final class ResizeArrowsIconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final float d;
+
+        ResizeArrowsIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, 1.9f * d));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float half = 7.0f * d;
+            float head = 3.8f * d;
+
+            path.reset();
+            path.moveTo(cx, cy - half);
+            path.lineTo(cx, cy + half);
+            // Up head
+            path.moveTo(cx - head, cy - half + head);
+            path.lineTo(cx, cy - half);
+            path.lineTo(cx + head, cy - half + head);
+            // Down head
+            path.moveTo(cx - head, cy + half - head);
+            path.lineTo(cx, cy + half);
+            path.lineTo(cx + head, cy + half - head);
             canvas.drawPath(path, paint);
         }
     }

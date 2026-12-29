@@ -4,7 +4,6 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.util.DisplayMetrics;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -14,9 +13,11 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -34,7 +35,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Dynamic Gboard ASR dictation modal with live in-panel customization editor.
+ * Dynamic Gboard ASR dictation modal with SwiftKey-style one-handed docking/side rail,
+ * live drag-to-resize handles, continuous size sliders, directional insert indicators,
+ * and an embedded live customization editor.
  * Preserves the lightweight compact spacebar push-to-talk overlay unchanged.
  */
 public final class VoiceDictationOverlay {
@@ -63,12 +66,26 @@ public final class VoiceDictationOverlay {
     private static boolean sEditMode = false;
     private static VoicePanelEditorController sEditorController = null;
     private static PopupWindow sActivePopup = null;
+    private static final List<PopupWindow> sTrackedPopups = new ArrayList<>();
     private static View sPopupHost = null;
     private static View.OnAttachStateChangeListener sHostDetachListener = null;
     private static View.OnLayoutChangeListener sHostLayoutListener = null;
     private static Runnable sPendingReattachRunnable = null;
     private static int sRenderedOrientation = Configuration.ORIENTATION_UNDEFINED;
     private static int sRenderedWidthPx = 0;
+
+    // Live view references for 60fps in-place drag/slider resizing without recreating PopupWindow
+    private static LinearLayout sLivePanelRow = null;
+    private static View sLivePanelCard = null;
+    private static LinearLayout sLivePanelInner = null;
+    private static ScrollView sLivePreviewScroll = null;
+    private static View sLiveWaveform = null;
+    private static LinearLayout sLiveRow1 = null;
+    private static LinearLayout sLiveRow2 = null;
+    private static TextView sLiveStatusTv = null;
+    private static int sLiveScreenW = 0;
+    private static int sLiveBottomInset = 0;
+    private static boolean sLiveLandscapeSplit = false;
 
     private VoiceDictationOverlay() {}
 
@@ -144,17 +161,32 @@ public final class VoiceDictationOverlay {
     }
 
     private static void enterEditMode(InputMethodService ims) {
-        if (ims == null || sEditMode) return;
+        enterEditMode(ims, VoicePanelEditorController.TAB_BUTTONS);
+    }
+
+    private static void enterEditMode(InputMethodService ims, int initialTab) {
+        if (ims == null) return;
+        if (sEditMode && sEditorController != null) {
+            sEditorController.openTab(initialTab);
+            return;
+        }
         VoiceRuntime.setPausedFromOverlay(true);
         sPaused = true;
         sStatusText = "На паузе · Редактор панели";
         sEditMode = true;
         VoicePanelConfig current = VoiceSettings.getPanelConfig(ims);
-        sEditorController = new VoicePanelEditorController(current, new VoicePanelEditorController.Callbacks() {
+        sEditorController = new VoicePanelEditorController(current, initialTab, new VoicePanelEditorController.Callbacks() {
             @Override
             public void onDraftChanged() {
                 if (sEditMode && sEditorController != null) {
                     renderDynamicModal(ims, sEditorController.getDraft());
+                }
+            }
+
+            @Override
+            public void onLiveDimensionsChanged(VoicePanelConfig draft) {
+                if (sEditMode && draft != null) {
+                    applyLiveDimensionPreview(ims, draft, null);
                 }
             }
 
@@ -177,6 +209,138 @@ public final class VoiceDictationOverlay {
             }
         });
         renderDynamicModal(ims, sEditorController.getDraft());
+    }
+
+    private static void mutateActiveConfigAndRerender(InputMethodService ims, ConfigMutator mutator) {
+        if (sEditMode && sEditorController != null) {
+            mutator.mutate(sEditorController.getDraft());
+            renderDynamicModal(ims, sEditorController.getDraft());
+        } else {
+            VoicePanelConfig cfg = VoiceSettings.getPanelConfig(ims);
+            mutator.mutate(cfg);
+            VoiceSettings.setPanelConfig(ims, cfg);
+            renderDynamicModal(ims, cfg);
+        }
+    }
+
+    private interface ConfigMutator {
+        void mutate(VoicePanelConfig cfg);
+    }
+
+    private static void clearLiveRefs() {
+        sLivePanelRow = null;
+        sLivePanelCard = null;
+        sLivePanelInner = null;
+        sLivePreviewScroll = null;
+        sLiveWaveform = null;
+        sLiveRow1 = null;
+        sLiveRow2 = null;
+        sLiveStatusTv = null;
+        sLiveScreenW = 0;
+        sLiveBottomInset = 0;
+        sLiveLandscapeSplit = false;
+    }
+
+    private static void applyLiveDimensionPreview(InputMethodService ims, VoicePanelConfig cfg, String statusOverride) {
+        if (ims == null || cfg == null || sLivePanelCard == null) return;
+        try {
+            VoicePanelTheme.Palette p = VoicePanelTheme.resolvePalette(ims, cfg);
+            VoicePanelTheme.Dimensions dim = VoicePanelTheme.resolveDimensions(cfg);
+
+            // 1. Update panel width in-place (skip width override in landscape 2-column split)
+            if (!sLiveLandscapeSplit && sLiveScreenW > 0) {
+                ViewGroup.LayoutParams cardLp = sLivePanelCard.getLayoutParams();
+                if (cardLp instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) cardLp;
+                    int effPct = cfg.effectiveWidthPercent();
+                    if (cfg.isOneHand()) {
+                        int sideMargin = dp(ims, Math.min(p.sideMarginDp, 6));
+                        lp.width = computeOneHandCardWidthPx(ims, sLiveScreenW, effPct, sideMargin);
+                    } else if (effPct >= 99) {
+                        int sideMargin = dp(ims, p.sideMarginDp);
+                        lp.width = Math.max(dp(ims, 240), sLiveScreenW - sideMargin * 2);
+                    } else {
+                        lp.width = Math.max(dp(ims, 240), Math.round(sLiveScreenW * (effPct / 100f)));
+                    }
+                    sLivePanelCard.setLayoutParams(lp);
+                }
+            }
+
+            // 2. Update vertical padding, preview, waveform, and row heights in-place
+            if (sLivePanelInner != null) {
+                int topPad = Math.max(dp(ims, 4), dp(ims, dim.padTop) - dp(ims, 4));
+                int bottomPad = dp(ims, dim.padBottom) + (p.bottomMarginDp > 0 || sEditMode ? 0 : sLiveBottomInset);
+                sLivePanelInner.setPadding(dp(ims, dim.padH), topPad, dp(ims, dim.padH), bottomPad);
+            }
+            if (sLivePreviewScroll != null) {
+                ViewGroup.LayoutParams plp = sLivePreviewScroll.getLayoutParams();
+                if (plp != null) {
+                    plp.height = dp(ims, dim.previewHeightDp);
+                    sLivePreviewScroll.setLayoutParams(plp);
+                }
+            }
+            if (sLiveWaveform != null) {
+                ViewGroup.LayoutParams wlp = sLiveWaveform.getLayoutParams();
+                if (wlp != null) {
+                    wlp.height = dp(ims, dim.waveHeightDp);
+                    sLiveWaveform.setLayoutParams(wlp);
+                }
+            }
+            if (sLiveRow1 != null) {
+                int r1h = dp(ims, dim.row1HeightDp);
+                for (int i = 0; i < sLiveRow1.getChildCount(); i++) {
+                    View child = sLiveRow1.getChildAt(i);
+                    ViewGroup.LayoutParams clp = child.getLayoutParams();
+                    if (clp != null) {
+                        clp.height = r1h;
+                        child.setLayoutParams(clp);
+                    }
+                }
+            }
+            if (sLiveRow2 != null) {
+                int r2h = dp(ims, dim.row2HeightDp);
+                for (int i = 0; i < sLiveRow2.getChildCount(); i++) {
+                    View child = sLiveRow2.getChildAt(i);
+                    ViewGroup.LayoutParams clp = child.getLayoutParams();
+                    if (clp != null) {
+                        clp.height = r2h;
+                        child.setLayoutParams(clp);
+                    }
+                }
+            }
+
+            // 3. Update bottom lift offset in-place
+            if (sLivePanelRow != null && !sLiveLandscapeSplit) {
+                ViewGroup.LayoutParams rlp = sLivePanelRow.getLayoutParams();
+                if (rlp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) rlp;
+                    if (sEditMode) {
+                        mlp.bottomMargin = dp(ims, Math.min(cfg.bottomOffsetDp, 28));
+                    } else {
+                        mlp.bottomMargin = dp(ims, p.bottomMarginDp + cfg.bottomOffsetDp) + sLiveBottomInset;
+                    }
+                    sLivePanelRow.setLayoutParams(mlp);
+                }
+            }
+
+            // 4. Update live status readout so the user sees exact measurements while dragging
+            if (sLiveStatusTv != null) {
+                if (statusOverride != null) {
+                    sLiveStatusTv.setText(statusOverride);
+                } else if (sEditMode) {
+                    sLiveStatusTv.setText("Ширина " + cfg.effectiveWidthPercent()
+                            + "% · Высота " + cfg.heightScale
+                            + "% · Отступ " + cfg.bottomOffsetDp + " dp");
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static int computeOneHandCardWidthPx(Context ctx, int screenW, int pct, int sideMarginPx) {
+        int desired = Math.round(screenW * (pct / 100f)) - sideMarginPx;
+        int minSideRailPx = dp(ctx, 50);
+        int maxAllowed = Math.max(dp(ctx, 220), screenW - minSideRailPx - sideMarginPx);
+        return Math.max(dp(ctx, 220), Math.min(maxAllowed, desired));
     }
 
     private static void renderDynamicModal(InputMethodService ims, VoicePanelConfig cfg) {
@@ -203,9 +367,6 @@ public final class VoiceDictationOverlay {
         outerSheet.setClickable(sEditMode);
         outerSheet.setFocusable(false);
 
-        // IME-attached PopupWindow is already positioned above the navigation bar;
-        // adding bottomInset inside it would create double dead space. Fallback host view
-        // still applies resolveBottomNavInset() dynamically via WindowInsets listener.
         boolean willUsePopup = host.getWindowToken() != null;
         int bottomInset = willUsePopup ? 0 : resolveBottomNavInset(ims, decor, host);
 
@@ -218,13 +379,15 @@ public final class VoiceDictationOverlay {
                 && VoicePanelEditorController.isLandscapeSplitDimensions(
                 currentOrientation == Configuration.ORIENTATION_LANDSCAPE, widthDp, heightDp);
 
-        // Live panel card (or live preview card when in edit mode)
+        sLiveScreenW = dm.widthPixels;
+        sLiveBottomInset = bottomInset;
+        sLiveLandscapeSplit = landscapeSplit;
+
         View panelCard = buildPanelCard(ims, cfg, p, dim, sEditMode,
-                sEditMode ? 0 : bottomInset);
+                sEditMode ? 0 : bottomInset, landscapeSplit);
+        sLivePanelCard = panelCard;
 
         if (landscapeSplit) {
-            // Landscape 2-column split: live preview on the left, editor dock on the right,
-            // keeping tabs, controls, and [Reset / Cancel / Save] completely visible.
             outerSheet.setOrientation(LinearLayout.HORIZONTAL);
             outerSheet.setGravity(Gravity.BOTTOM);
             outerSheet.setPadding(dp(ims, 8), dp(ims, 4), dp(ims, 8), dp(ims, 6) + bottomInset);
@@ -254,20 +417,65 @@ public final class VoiceDictationOverlay {
             outerSheet.addView(editorDock, rightLp);
         } else {
             if (sEditMode) {
-                // Keep outerSheet transparent so the preview shows real surface margins,
-                // corner geometry, and frosted Liquid Glass translucency directly over the chat.
                 outerSheet.setPadding(0, dp(ims, 4), 0, 0);
             }
 
-            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            int sideMargin = dp(ims, p.sideMarginDp);
-            cardLp.leftMargin = sideMargin;
-            cardLp.rightMargin = sideMargin;
-            if (!sEditMode && p.bottomMarginDp > 0) {
-                cardLp.bottomMargin = dp(ims, p.bottomMarginDp) + bottomInset;
+            LinearLayout panelRow = new LinearLayout(ims);
+            panelRow.setOrientation(LinearLayout.HORIZONTAL);
+            panelRow.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            panelRow.setClickable(false);
+            panelRow.setFocusable(false);
+            sLivePanelRow = panelRow;
+
+            int effPct = cfg.effectiveWidthPercent();
+            if (cfg.isOneHand()) {
+                if (!sEditMode && cfg.bottomOffsetDp == 0) {
+                    GradientDrawable oneHandSheetBg = new GradientDrawable();
+                    oneHandSheetBg.setColor(p.dark ? 0xF2101218 : 0xF2E9EDF5);
+                    float r = dp(ims, p.cornerDp);
+                    oneHandSheetBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+                    panelRow.setBackground(oneHandSheetBg);
+                }
+                int sideMargin = dp(ims, Math.min(p.sideMarginDp, 6));
+                int cardW = computeOneHandCardWidthPx(ims, dm.widthPixels, effPct, sideMargin);
+                LinearLayout sideRail = buildOneHandSideRail(ims, cfg, p, sEditMode);
+                LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                railLp.gravity = Gravity.CENTER_VERTICAL;
+
+                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                        cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (VoicePanelConfig.HAND_RIGHT.equals(cfg.handMode)) {
+                    cardLp.rightMargin = sideMargin;
+                    panelRow.addView(sideRail, railLp);
+                    panelRow.addView(panelCard, cardLp);
+                } else {
+                    cardLp.leftMargin = sideMargin;
+                    panelRow.addView(panelCard, cardLp);
+                    panelRow.addView(sideRail, railLp);
+                }
+            } else if (effPct >= 99) {
+                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                int sideMargin = dp(ims, p.sideMarginDp);
+                cardLp.leftMargin = sideMargin;
+                cardLp.rightMargin = sideMargin;
+                panelRow.addView(panelCard, cardLp);
+            } else {
+                int cardW = Math.max(dp(ims, 240), Math.round(dm.widthPixels * (effPct / 100f)));
+                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                        cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
+                panelRow.addView(panelCard, cardLp);
             }
-            outerSheet.addView(panelCard, cardLp);
+
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (sEditMode) {
+                rowLp.bottomMargin = dp(ims, Math.min(cfg.bottomOffsetDp, 28));
+            } else if (p.bottomMarginDp > 0 || cfg.bottomOffsetDp > 0) {
+                rowLp.bottomMargin = dp(ims, p.bottomMarginDp + cfg.bottomOffsetDp) + bottomInset;
+            }
+            outerSheet.addView(panelRow, rowLp);
 
             if (sEditMode && sEditorController != null) {
                 int portraitBodyDp = VoicePanelEditorController.computeBodyHeightDp(
@@ -288,8 +496,6 @@ public final class VoiceDictationOverlay {
         sheetLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         modal.addView(outerSheet, sheetLp);
 
-        // Attach via non-focusable IME child PopupWindow so tall layouts and the live editor
-        // get a full-bounds touchableRegion independent of InputMethodService.onComputeInsets().
         boolean shownInPopup = false;
         if (host.getWindowToken() != null) {
             try {
@@ -308,7 +514,12 @@ public final class VoiceDictationOverlay {
                     popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG);
                 }
                 popup.showAtLocation(host, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0);
+                // Re-entrancy guard: if any listener created another popup while we were building, dismiss it.
+                if (sActivePopup != null && sActivePopup != popup) {
+                    try { sActivePopup.dismiss(); } catch (Throwable ignored) {}
+                }
                 sActivePopup = popup;
+                sTrackedPopups.add(popup);
                 sPopupHost = host;
                 sRenderedOrientation = currentOrientation;
                 sRenderedWidthPx = dm.widthPixels;
@@ -367,6 +578,82 @@ public final class VoiceDictationOverlay {
         }
     }
 
+    /**
+     * SwiftKey-style floating side rail rendered in the empty strip opposite the docked
+     * one-handed dictation panel: Expand to full width, Flip hand side, and Size controls.
+     */
+    private static LinearLayout buildOneHandSideRail(
+            InputMethodService ims,
+            VoicePanelConfig cfg,
+            VoicePanelTheme.Palette p,
+            boolean editPreview) {
+        LinearLayout rail = new LinearLayout(ims);
+        rail.setOrientation(LinearLayout.VERTICAL);
+        rail.setGravity(Gravity.CENTER);
+        rail.setPadding(dp(ims, 4), dp(ims, 6), dp(ims, 4), dp(ims, 6));
+
+        int btnSize = dp(ims, 38);
+        int gap = dp(ims, 10);
+
+        // 1. Expand to full width (SwiftKey diagonal arrows)
+        FrameLayout expandBtn = makeSideRailButton(ims, p, btnSize, "На всю ширину");
+        expandBtn.addView(new VoicePanelTheme.ExpandFullIconView(ims, p.fgCol),
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        expandBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            mutateActiveConfigAndRerender(ims, c -> c.setHandMode(VoicePanelConfig.HAND_FULL));
+        });
+        LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(btnSize, btnSize);
+        eLp.bottomMargin = gap;
+        rail.addView(expandBtn, eLp);
+
+        // 2. Flip hand side (SwiftKey directional arrow pointing into the empty space)
+        boolean dockedRight = VoicePanelConfig.HAND_RIGHT.equals(cfg.handMode);
+        FrameLayout flipBtn = makeSideRailButton(ims, p, btnSize,
+                dockedRight ? "Перенести влево" : "Перенести вправо");
+        flipBtn.addView(new VoicePanelTheme.FlipHandIconView(ims, p.accentFill, dockedRight),
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        flipBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            mutateActiveConfigAndRerender(ims, VoicePanelConfig::toggleHandSide);
+        });
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(btnSize, btnSize);
+        fLp.bottomMargin = gap;
+        rail.addView(flipBtn, fLp);
+
+        // 3. Quick size & layout editor button (↕)
+        FrameLayout resizeBtn = makeSideRailButton(ims, p, btnSize, "Размер и блоки");
+        resizeBtn.addView(new VoicePanelTheme.ResizeArrowsIconView(ims, p.subCol),
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        resizeBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            if (editPreview && sEditorController != null) {
+                sEditorController.openTab(VoicePanelEditorController.TAB_BLOCKS);
+            } else {
+                enterEditMode(ims, VoicePanelEditorController.TAB_BLOCKS);
+            }
+        });
+        rail.addView(resizeBtn, new LinearLayout.LayoutParams(btnSize, btnSize));
+
+        return rail;
+    }
+
+    private static FrameLayout makeSideRailButton(
+            InputMethodService ims,
+            VoicePanelTheme.Palette p,
+            int sizePx,
+            String contentDesc) {
+        FrameLayout btn = new FrameLayout(ims);
+        btn.setContentDescription(contentDesc);
+        btn.setClickable(true);
+        btn.setFocusable(false);
+        btn.setElevation(dp(ims, 6));
+        btn.setBackground(VoicePanelTheme.makeRipplePill(ims, p.cardCol, p.strokeCol, 1, 13, p.rippleCol));
+        btn.setMinimumWidth(sizePx);
+        btn.setMinimumHeight(sizePx);
+        return btn;
+    }
+
     private static void applyDynamicBottomInset(
             InputMethodService ims,
             View panelCard,
@@ -375,6 +662,7 @@ public final class VoiceDictationOverlay {
             VoicePanelTheme.Palette p,
             VoicePanelTheme.Dimensions dim,
             int inset) {
+        sLiveBottomInset = inset;
         if (sEditMode) {
             if (outerSheet.getOrientation() == LinearLayout.HORIZONTAL) {
                 outerSheet.setPadding(dp(ims, 8), dp(ims, 4), dp(ims, 8), dp(ims, 6) + inset);
@@ -384,14 +672,16 @@ public final class VoiceDictationOverlay {
                 lp.bottomMargin = dp(ims, 8) + inset;
                 dock.setLayoutParams(lp);
             }
-        } else if (p.bottomMarginDp > 0) {
-            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) panelCard.getLayoutParams();
-            lp.bottomMargin = dp(ims, p.bottomMarginDp) + inset;
-            panelCard.setLayoutParams(lp);
-        } else {
-            panelCard.setPadding(
+        } else if (p.bottomMarginDp > 0 || cfg.bottomOffsetDp > 0) {
+            View target = sLivePanelRow != null ? sLivePanelRow : panelCard;
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) target.getLayoutParams();
+            lp.bottomMargin = dp(ims, p.bottomMarginDp + cfg.bottomOffsetDp) + inset;
+            target.setLayoutParams(lp);
+        } else if (sLivePanelInner != null) {
+            int topPad = Math.max(dp(ims, 4), dp(ims, dim.padTop) - dp(ims, 4));
+            sLivePanelInner.setPadding(
                     dp(ims, dim.padH),
-                    dp(ims, dim.padTop),
+                    topPad,
                     dp(ims, dim.padH),
                     dp(ims, dim.padBottom) + inset);
         }
@@ -403,21 +693,30 @@ public final class VoiceDictationOverlay {
             VoicePanelTheme.Palette p,
             VoicePanelTheme.Dimensions dim,
             boolean editPreview,
-            int internalBottomInset) {
+            int internalBottomInset,
+            boolean landscapeSplit) {
         String provider = VoiceSettings.getProvider(ims);
         String engineName = formatProviderShort(ims, provider);
+        boolean narrow = cfg.isOneHand() || cfg.effectiveWidthPercent() <= 86;
+
+        FrameLayout cardShell = new FrameLayout(ims);
+        cardShell.setClickable(true);
+        cardShell.setFocusable(false);
+        cardShell.setBackground(VoicePanelTheme.makePanelBackground(ims, p,
+                cfg.isOneHand() || cfg.bottomOffsetDp > 0 || cfg.effectiveWidthPercent() < 99));
+        cardShell.setElevation(dp(ims, p.allCornersRounded || cfg.isOneHand() || cfg.bottomOffsetDp > 0 ? 16 : 12));
 
         LinearLayout root = new LinearLayout(ims);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setClickable(true);
         root.setFocusable(false);
+        int topPad = Math.max(dp(ims, 4), dp(ims, dim.padTop) - dp(ims, 4));
         root.setPadding(
                 dp(ims, dim.padH),
-                dp(ims, dim.padTop),
+                topPad,
                 dp(ims, dim.padH),
-                dp(ims, dim.padBottom) + (p.bottomMarginDp > 0 ? 0 : internalBottomInset));
-        root.setBackground(VoicePanelTheme.makePanelBackground(ims, p, false));
-        root.setElevation(dp(ims, p.allCornersRounded ? 16 : 12));
+                dp(ims, dim.padBottom) + (p.bottomMarginDp > 0 || cfg.bottomOffsetDp > 0 ? 0 : internalBottomInset));
+        sLivePanelInner = root;
 
         // Fail-safe entry to editor on long-press of panel background (works even when top bar is hidden)
         if (!editPreview) {
@@ -428,25 +727,43 @@ public final class VoiceDictationOverlay {
             });
         }
 
-        // Inline switchers (engine + language), usable even when top bar is hidden
+        // 0. Top drag-to-resize grabber bar (vertical live height resize)
+        View topGrabber = buildTopHeightGrabber(ims, cfg, p);
+        LinearLayout.LayoutParams grabLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(ims, 14));
+        grabLp.bottomMargin = dp(ims, 2);
+        root.addView(topGrabber, grabLp);
+
         HorizontalScrollView engineSwitcher = buildEngineSwitcher(ims, provider, p);
         HorizontalScrollView langSwitcher = buildLanguageSwitcher(ims, p);
 
-        // 1. Optional Top bar
+        // 1. Optional Top bar (overflow-proof in narrow one-hand widths)
         if (cfg.showTopBar) {
             LinearLayout topBar = new LinearLayout(ims);
             topBar.setOrientation(LinearLayout.HORIZONTAL);
             topBar.setGravity(Gravity.CENTER_VERTICAL);
 
+            HorizontalScrollView pillsScroll = new HorizontalScrollView(ims);
+            pillsScroll.setHorizontalScrollBarEnabled(false);
+            pillsScroll.setHorizontalFadingEdgeEnabled(true);
+            pillsScroll.setFadingEdgeLength(dp(ims, 10));
+            pillsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            LinearLayout pillsRow = new LinearLayout(ims);
+            pillsRow.setOrientation(LinearLayout.HORIZONTAL);
+            pillsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            int pillPadH = dp(ims, narrow ? 7 : 9);
+            int pillGap = dp(ims, narrow ? 4 : 6);
+
             TextView enginePill = new TextView(ims);
             enginePill.setTag(TAG_TITLE);
             enginePill.setText(engineName + " \u25be");
-            enginePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            enginePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, narrow ? 11 : 12);
             enginePill.setTextColor(p.fgCol);
             enginePill.setTypeface(Typeface.DEFAULT_BOLD);
             enginePill.setSingleLine(true);
             enginePill.setEllipsize(TextUtils.TruncateAt.END);
-            enginePill.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
+            enginePill.setPadding(pillPadH, dp(ims, 5), pillPadH, dp(ims, 5));
             enginePill.setBackground(VoicePanelTheme.makeRipplePill(ims, p.cardCol, p.strokeCol, 1, 12, p.rippleCol));
             enginePill.setClickable(true);
             enginePill.setFocusable(false);
@@ -470,8 +787,8 @@ public final class VoiceDictationOverlay {
             });
             LinearLayout.LayoutParams epLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            epLp.rightMargin = dp(ims, 6);
-            topBar.addView(enginePill, epLp);
+            epLp.rightMargin = pillGap;
+            pillsRow.addView(enginePill, epLp);
 
             boolean isOffline = VoiceSettings.PROVIDER_GIGAAM_DEV.equals(provider)
                     || VoiceSettings.PROVIDER_TINYASR.equals(provider);
@@ -481,7 +798,7 @@ public final class VoiceDictationOverlay {
             modePill.setTextColor(sLocalStreamSupported ? p.accentFill : p.subCol);
             modePill.setTypeface(Typeface.DEFAULT_BOLD);
             modePill.setSingleLine(true);
-            modePill.setPadding(dp(ims, 8), dp(ims, 5), dp(ims, 8), dp(ims, 5));
+            modePill.setPadding(pillPadH, dp(ims, 5), pillPadH, dp(ims, 5));
             modePill.setBackground(VoicePanelTheme.makeRipplePill(
                     ims, p.cardCol, sLocalStreamSupported ? p.accentFill : p.strokeCol, 1, 12, p.rippleCol));
             if (isOffline && !editPreview) {
@@ -494,17 +811,17 @@ public final class VoiceDictationOverlay {
             }
             LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            mpLp.rightMargin = dp(ims, 6);
-            topBar.addView(modePill, mpLp);
+            mpLp.rightMargin = pillGap;
+            pillsRow.addView(modePill, mpLp);
 
             if (sLocalStreamSupported) {
                 TextView targetPill = new TextView(ims);
-                targetPill.setText(sDirectEditorInsert ? "\u2192 В поле" : "\u2192 В окно");
+                targetPill.setText(VoicePanelConfig.formatInsertTargetLabel(sDirectEditorInsert));
                 targetPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
                 targetPill.setTextColor(sDirectEditorInsert ? p.accentFill : p.subCol);
                 targetPill.setTypeface(Typeface.DEFAULT_BOLD);
                 targetPill.setSingleLine(true);
-                targetPill.setPadding(dp(ims, 8), dp(ims, 5), dp(ims, 8), dp(ims, 5));
+                targetPill.setPadding(pillPadH, dp(ims, 5), pillPadH, dp(ims, 5));
                 targetPill.setBackground(VoicePanelTheme.makeRipplePill(
                         ims, p.cardCol, sDirectEditorInsert ? p.accentFill : p.strokeCol, 1, 12, p.rippleCol));
                 if (!editPreview) {
@@ -515,25 +832,29 @@ public final class VoiceDictationOverlay {
                         VoiceRuntime.toggleInsertTargetFromOverlay();
                     });
                 }
-                topBar.addView(targetPill, new LinearLayout.LayoutParams(
+                pillsRow.addView(targetPill, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
 
-            topBar.addView(new View(ims), new LinearLayout.LayoutParams(0, 1, 1f));
+            pillsScroll.addView(pillsRow, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            scrollLp.rightMargin = dp(ims, 4);
+            topBar.addView(pillsScroll, scrollLp);
 
             if (cfg.showTimer) {
                 TextView timerTv = new TextView(ims);
                 timerTv.setTag(TAG_TIMER);
                 timerTv.setText(formatTimerClock(sElapsedMs));
-                timerTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                timerTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, narrow ? 12 : 13);
                 timerTv.setTextColor(sPaused ? p.accentFill : p.recCol);
                 timerTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-                timerTv.setPadding(dp(ims, 4), 0, dp(ims, 4), 0);
+                timerTv.setPadding(dp(ims, 3), 0, dp(ims, 3), 0);
                 topBar.addView(timerTv, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
 
-            // Monochrome vector Edit Pencil button (✎)
             FrameLayout editBtn = new FrameLayout(ims);
             editBtn.setContentDescription("Настроить панель");
             editBtn.setClickable(true);
@@ -560,7 +881,6 @@ public final class VoiceDictationOverlay {
             editLp.rightMargin = dp(ims, 4);
             topBar.addView(editBtn, editLp);
 
-            // Monochrome vector Close button (×)
             FrameLayout closeBtn = new FrameLayout(ims);
             closeBtn.setContentDescription("Закрыть диктовку");
             closeBtn.setClickable(true);
@@ -594,6 +914,7 @@ public final class VoiceDictationOverlay {
         centerLp.bottomMargin = dp(ims, dim.centerBottomGap);
 
         boolean showModalPreviewBox = !sDirectEditorInsert && !editPreview;
+        sLivePreviewScroll = null;
         if (showModalPreviewBox) {
             ScrollView previewScroll = new ScrollView(ims);
             previewScroll.setTag(TAG_PREVIEW_SCROLL);
@@ -624,8 +945,10 @@ public final class VoiceDictationOverlay {
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(ims, dim.previewHeightDp));
             previewLp.bottomMargin = dp(ims, 6);
             center.addView(previewScroll, previewLp);
+            sLivePreviewScroll = previewScroll;
         }
 
+        sLiveStatusTv = null;
         if (cfg.showStatus) {
             TextView statusTv = new TextView(ims);
             statusTv.setTag(TAG_STATUS);
@@ -646,9 +969,9 @@ public final class VoiceDictationOverlay {
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(ims, dim.statusHeightDp));
             stLp.bottomMargin = dp(ims, 6);
             center.addView(statusTv, stLp);
+            sLiveStatusTv = statusTv;
         }
 
-        // Waveform + Pause button respecting pausePosition (left / center / right) & pauseSize (S / M / L)
         FrameLayout pauseBtnBox = new FrameLayout(ims);
         pauseBtnBox.setTag(TAG_PAUSE_BOX);
         pauseBtnBox.setContentDescription(sPaused ? "Продолжить диктовку" : "Пауза диктовки");
@@ -674,6 +997,7 @@ public final class VoiceDictationOverlay {
         if (waveformView != null) {
             waveformView.setTag(TAG_WAVEFORM);
         }
+        sLiveWaveform = waveformView;
 
         if (VoicePanelConfig.PAUSE_POS_CENTER.equals(cfg.pausePosition)) {
             if (waveformView != null) {
@@ -696,7 +1020,7 @@ public final class VoiceDictationOverlay {
 
             if (VoicePanelConfig.PAUSE_POS_LEFT.equals(cfg.pausePosition)) {
                 LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(pausePx, pausePx);
-                if (waveformView != null) plp.rightMargin = dp(ims, 14);
+                if (waveformView != null) plp.rightMargin = dp(ims, narrow ? 10 : 14);
                 waveRow.addView(pauseBtnBox, plp);
                 if (waveformView != null) {
                     waveRow.addView(waveformView, new LinearLayout.LayoutParams(
@@ -706,7 +1030,7 @@ public final class VoiceDictationOverlay {
                 if (waveformView != null) {
                     LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
                             dp(ims, dim.waveWidthDp), dp(ims, dim.waveHeightDp));
-                    wlp.rightMargin = dp(ims, 14);
+                    wlp.rightMargin = dp(ims, narrow ? 10 : 14);
                     waveRow.addView(waveformView, wlp);
                 }
                 waveRow.addView(pauseBtnBox, new LinearLayout.LayoutParams(pausePx, pausePx));
@@ -718,32 +1042,226 @@ public final class VoiceDictationOverlay {
         root.addView(center, centerLp);
 
         // 3. Dynamic Row 1 (tools bar)
+        sLiveRow1 = null;
         if (cfg.showToolsRow && (!cfg.row1.isEmpty() || editPreview)) {
             LinearLayout row1View = buildActionRow(
-                    ims, cfg.row1, 0, dim.row1HeightDp, Math.max(8, p.buttonCornerDp - 1), p, editPreview, engineSwitcher, langSwitcher);
+                    ims, cfg, cfg.row1, 0, dim.row1HeightDp, Math.max(8, p.buttonCornerDp - 1), p,
+                    editPreview, narrow, engineSwitcher, langSwitcher);
             LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             r1Lp.bottomMargin = dp(ims, dim.rowGapDp);
             root.addView(row1View, r1Lp);
+            sLiveRow1 = row1View;
         }
 
         // 4. Dynamic Row 2 (bottom bar)
         LinearLayout row2View = buildActionRow(
-                ims, cfg.row2, 1, dim.row2HeightDp, p.buttonCornerDp, p, editPreview, engineSwitcher, langSwitcher);
+                ims, cfg, cfg.row2, 1, dim.row2HeightDp, p.buttonCornerDp, p,
+                editPreview, narrow, engineSwitcher, langSwitcher);
         root.addView(row2View, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sLiveRow2 = row2View;
 
-        return root;
+        cardShell.addView(root, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
+        // 5. Inner side-edge horizontal drag handle when in One-Hand mode
+        if (cfg.isOneHand() && !landscapeSplit) {
+            View edgeHandle = buildSideWidthGrabber(ims, cfg, p);
+            FrameLayout.LayoutParams edgeLp = new FrameLayout.LayoutParams(dp(ims, 16), dp(ims, 60));
+            edgeLp.gravity = Gravity.CENTER_VERTICAL
+                    | (VoicePanelConfig.HAND_RIGHT.equals(cfg.handMode) ? Gravity.START : Gravity.END);
+            cardShell.addView(edgeHandle, edgeLp);
+        }
+
+        return cardShell;
+    }
+
+    /** Sleek top pill grabber that resizes panel height live on vertical drag. */
+    private static View buildTopHeightGrabber(
+            InputMethodService ims,
+            VoicePanelConfig cfg,
+            VoicePanelTheme.Palette p) {
+        FrameLayout zone = new FrameLayout(ims);
+        zone.setContentDescription("Потяните для изменения высоты панели");
+        zone.setClickable(true);
+        zone.setFocusable(false);
+
+        View pill = new View(ims);
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(VoicePanelTheme.withAlpha(p.subCol, 0x77));
+        pillBg.setCornerRadius(dp(ims, 3));
+        pill.setBackground(pillBg);
+        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(dp(ims, 38), dp(ims, 4));
+        pillLp.gravity = Gravity.CENTER;
+        zone.addView(pill, pillLp);
+
+        final float[] startRawY = new float[1];
+        final int[] startScale = new int[1];
+        final int[] latestScale = new int[1];
+        final boolean[] moved = new boolean[1];
+        final boolean[] committed = new boolean[1];
+        final int stepPx = Math.max(2, dp(ims, 3));
+        final int touchSlop = dp(ims, 5);
+
+        zone.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+                    startRawY[0] = event.getRawY();
+                    startScale[0] = cfg.heightScale;
+                    latestScale[0] = cfg.heightScale;
+                    moved[0] = false;
+                    committed[0] = false;
+                    pillBg.setColor(p.accentFill);
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    return true;
+
+                case MotionEvent.ACTION_MOVE: {
+                    if (committed[0]) return true;
+                    float dy = startRawY[0] - event.getRawY(); // drag up = taller
+                    if (!moved[0] && Math.abs(dy) < touchSlop) return true;
+                    moved[0] = true;
+                    int raw = startScale[0] + Math.round(dy / stepPx);
+                    int next = Math.max(VoicePanelConfig.HEIGHT_SCALE_MIN,
+                            Math.min(VoicePanelConfig.HEIGHT_SCALE_MAX, raw));
+                    if (Math.abs(next - VoicePanelConfig.HEIGHT_SCALE_STANDARD) <= 2) {
+                        next = VoicePanelConfig.HEIGHT_SCALE_STANDARD;
+                    }
+                    if (next != latestScale[0]) {
+                        latestScale[0] = next;
+                        VoicePanelConfig preview = cfg.copy();
+                        preview.setHeightScale(next);
+                        applyLiveDimensionPreview(ims, preview, "Высота: " + next + "%");
+                    }
+                    return true;
+                }
+
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    pillBg.setColor(VoicePanelTheme.withAlpha(p.subCol, 0x77));
+                    if (!committed[0] && moved[0] && latestScale[0] != startScale[0]) {
+                        committed[0] = true;
+                        moved[0] = false;
+                        final int finalScale = latestScale[0];
+                        MAIN.post(() -> mutateActiveConfigAndRerender(ims, c -> {
+                            c.setHeightScale(finalScale);
+                            c.markCustom();
+                        }));
+                    } else {
+                        committed[0] = true;
+                        moved[0] = false;
+                    }
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        return zone;
+    }
+
+    /** Vertical inner-edge grabber in One-Hand mode: drag horizontally to resize width or expand to 100%. */
+    private static View buildSideWidthGrabber(
+            InputMethodService ims,
+            VoicePanelConfig cfg,
+            VoicePanelTheme.Palette p) {
+        FrameLayout zone = new FrameLayout(ims);
+        zone.setContentDescription("Потяните для изменения ширины панели");
+        zone.setClickable(true);
+        zone.setFocusable(false);
+
+        View pill = new View(ims);
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(VoicePanelTheme.withAlpha(p.accentFill, 0x88));
+        pillBg.setCornerRadius(dp(ims, 3));
+        pill.setBackground(pillBg);
+        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(dp(ims, 4), dp(ims, 32));
+        pillLp.gravity = Gravity.CENTER;
+        zone.addView(pill, pillLp);
+
+        final boolean dockedRight = VoicePanelConfig.HAND_RIGHT.equals(cfg.handMode);
+        final float[] startRawX = new float[1];
+        final int[] startPct = new int[1];
+        final int[] latestPct = new int[1];
+        final boolean[] moved = new boolean[1];
+        final boolean[] committed = new boolean[1];
+        final int touchSlop = dp(ims, 5);
+
+        zone.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+                    startRawX[0] = event.getRawX();
+                    startPct[0] = cfg.effectiveWidthPercent();
+                    latestPct[0] = startPct[0];
+                    moved[0] = false;
+                    committed[0] = false;
+                    pillBg.setColor(p.accentFill);
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    return true;
+
+                case MotionEvent.ACTION_MOVE: {
+                    if (committed[0]) return true;
+                    float dx = dockedRight
+                            ? (startRawX[0] - event.getRawX())
+                            : (event.getRawX() - startRawX[0]);
+                    if (!moved[0] && Math.abs(dx) < touchSlop) return true;
+                    moved[0] = true;
+                    int denom = Math.max(1, sLiveScreenW);
+                    int next = Math.max(VoicePanelConfig.WIDTH_MIN,
+                            Math.min(96, startPct[0] + Math.round((dx / (float) denom) * 100f)));
+                    if (next != latestPct[0]) {
+                        latestPct[0] = next;
+                        VoicePanelConfig preview = cfg.copy();
+                        if (next >= 92) {
+                            preview.widthPercent = VoicePanelConfig.WIDTH_ONE_HAND_MAX;
+                            applyLiveDimensionPreview(ims, preview, "Отпустите: на всю ширину");
+                        } else {
+                            preview.setWidthPercent(Math.min(next, VoicePanelConfig.WIDTH_ONE_HAND_MAX));
+                            applyLiveDimensionPreview(ims, preview, "Ширина: " + preview.effectiveWidthPercent() + "%");
+                        }
+                    }
+                    return true;
+                }
+
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    pillBg.setColor(VoicePanelTheme.withAlpha(p.accentFill, 0x88));
+                    if (!committed[0] && moved[0] && latestPct[0] != startPct[0]) {
+                        committed[0] = true;
+                        moved[0] = false;
+                        final int finalPct = latestPct[0];
+                        if (finalPct >= 92) {
+                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                            MAIN.post(() -> mutateActiveConfigAndRerender(ims, c -> c.setHandMode(VoicePanelConfig.HAND_FULL)));
+                        } else {
+                            MAIN.post(() -> mutateActiveConfigAndRerender(ims, c -> {
+                                c.setWidthPercent(Math.min(finalPct, VoicePanelConfig.WIDTH_ONE_HAND_MAX));
+                                c.markCustom();
+                            }));
+                        }
+                    } else {
+                        committed[0] = true;
+                        moved[0] = false;
+                    }
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        return zone;
     }
 
     private static LinearLayout buildActionRow(
             InputMethodService ims,
+            VoicePanelConfig cfg,
             List<String> actions,
             int rowIndex,
             int heightDp,
             int cornerDp,
             VoicePanelTheme.Palette p,
             boolean editPreview,
+            boolean narrow,
             HorizontalScrollView engineSwitcher,
             HorizontalScrollView langSwitcher) {
         LinearLayout row = new LinearLayout(ims);
@@ -753,8 +1271,9 @@ public final class VoiceDictationOverlay {
         int count = actions.size();
         boolean showAddPlus = editPreview && count < VoicePanelConfig.MAX_ROW_ACTIONS;
         int totalSlots = count + (showAddPlus ? 1 : 0);
-        int gapDp = totalSlots >= 5 ? 4 : 6;
-        int textSp = totalSlots >= 5 ? 10 : (rowIndex == 0 ? 11 : 12);
+        int gapDp = (narrow || totalSlots >= 5) ? 4 : 6;
+        int baseSp = totalSlots >= 5 ? 10 : (rowIndex == 0 ? 11 : 12);
+        int textSp = (narrow && totalSlots >= 4) ? Math.max(9, baseSp - 1) : baseSp;
 
         for (int i = 0; i < count; i++) {
             final int idx = i;
@@ -767,12 +1286,13 @@ public final class VoiceDictationOverlay {
                     && sEditorController.getSelectedIndex() == idx;
 
             View btn = buildActionButton(
-                    ims, actionId, meta, cornerDp, textSp, p, isSelected, editPreview,
+                    ims, cfg, actionId, meta, cornerDp, textSp, p, isSelected, editPreview, narrow,
                     rowIndex, idx, engineSwitcher, langSwitcher);
 
             boolean useFixedCompact = meta.compactIcon && totalSlots <= 4;
+            int compactW = narrow ? (rowIndex == 0 ? 40 : 46) : (rowIndex == 0 ? 46 : 52);
             LinearLayout.LayoutParams lp = useFixedCompact
-                    ? new LinearLayout.LayoutParams(dp(ims, rowIndex == 0 ? 46 : 52), dp(ims, heightDp))
+                    ? new LinearLayout.LayoutParams(dp(ims, compactW), dp(ims, heightDp))
                     : new LinearLayout.LayoutParams(0, dp(ims, heightDp), meta.compactIcon ? 0.72f : 1f);
             if (i < count - 1 || showAddPlus) {
                 lp.rightMargin = dp(ims, gapDp);
@@ -806,6 +1326,7 @@ public final class VoiceDictationOverlay {
 
     private static View buildActionButton(
             InputMethodService ims,
+            VoicePanelConfig cfg,
             String actionId,
             VoicePanelConfig.ActionMeta meta,
             int cornerDp,
@@ -813,6 +1334,7 @@ public final class VoiceDictationOverlay {
             VoicePanelTheme.Palette p,
             boolean isSelected,
             boolean editPreview,
+            boolean narrow,
             int rowIndex,
             int idx,
             HorizontalScrollView engineSwitcher,
@@ -840,16 +1362,19 @@ public final class VoiceDictationOverlay {
             view = box;
         } else {
             TextView tv = new TextView(ims);
-            String label = resolveDynamicButtonLabel(ims, actionId, meta);
+            String label = resolveDynamicButtonLabel(ims, cfg, actionId, meta);
             tv.setText(label);
             tv.setContentDescription(meta.label);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
+            int resolvedSp = VoicePanelConfig.ACTION_PUNCTUATION.equals(actionId)
+                    ? Math.max(textSp + 4, 16)
+                    : textSp;
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, resolvedSp);
             tv.setTextColor(fg);
             tv.setTypeface(Typeface.DEFAULT_BOLD);
             tv.setGravity(Gravity.CENTER);
             tv.setSingleLine(true);
             tv.setEllipsize(TextUtils.TruncateAt.END);
-            tv.setPadding(dp(ims, 4), 0, dp(ims, 4), 0);
+            tv.setPadding(dp(ims, narrow ? 2 : 4), 0, dp(ims, narrow ? 2 : 4), 0);
             tv.setBackground(VoicePanelTheme.makeRipplePill(ims, fill, stroke, strokeDp, cornerDp, p.rippleCol));
             if (VoicePanelConfig.ACTION_COPY.equals(actionId)) {
                 tv.setTag(TAG_COPY_BTN);
@@ -889,12 +1414,21 @@ public final class VoiceDictationOverlay {
         return view;
     }
 
-    private static String resolveDynamicButtonLabel(Context ctx, String actionId, VoicePanelConfig.ActionMeta meta) {
+    private static String resolveDynamicButtonLabel(
+            Context ctx,
+            VoicePanelConfig cfg,
+            String actionId,
+            VoicePanelConfig.ActionMeta meta) {
         if (VoicePanelConfig.ACTION_LANGUAGE.equals(actionId)) {
             return formatLanguageButtonLabel(ctx);
         }
         if (VoicePanelConfig.ACTION_INSERT_TARGET.equals(actionId)) {
-            return sDirectEditorInsert ? "\u2192 В поле" : "\u2192 В окно";
+            return VoicePanelConfig.formatInsertTargetLabel(sDirectEditorInsert);
+        }
+        if (VoicePanelConfig.ACTION_ONE_HAND.equals(actionId)) {
+            if (VoicePanelConfig.HAND_RIGHT.equals(cfg.handMode)) return "1 рука \u2192";
+            if (VoicePanelConfig.HAND_LEFT.equals(cfg.handMode)) return "\u2190 1 рука";
+            return "1 рука";
         }
         return meta.shortLabel;
     }
@@ -942,6 +1476,15 @@ public final class VoiceDictationOverlay {
                 break;
             case VoicePanelConfig.ACTION_INSERT_TARGET:
                 VoiceRuntime.toggleInsertTargetFromOverlay();
+                break;
+            case VoicePanelConfig.ACTION_ONE_HAND:
+                mutateActiveConfigAndRerender(ims, c -> {
+                    if (c.isOneHand()) {
+                        c.setHandMode(VoicePanelConfig.HAND_FULL);
+                    } else {
+                        c.setHandMode(VoicePanelConfig.HAND_RIGHT);
+                    }
+                });
                 break;
             case VoicePanelConfig.ACTION_NEWLINE:
                 VoiceRuntime.insertNewlineFromOverlay();
@@ -1443,6 +1986,7 @@ public final class VoiceDictationOverlay {
 
     private static void dismissActivePopup() {
         cancelPendingReattach();
+        clearLiveRefs();
         try {
             if (sPopupHost != null && sHostDetachListener != null) {
                 sPopupHost.removeOnAttachStateChangeListener(sHostDetachListener);
@@ -1462,6 +2006,18 @@ public final class VoiceDictationOverlay {
                     popup.dismiss();
                 }
             } catch (Throwable ignored) {}
+        }
+        if (!sTrackedPopups.isEmpty()) {
+            List<PopupWindow> copy = new ArrayList<>(sTrackedPopups);
+            sTrackedPopups.clear();
+            for (PopupWindow tracked : copy) {
+                if (tracked == null || tracked == popup) continue;
+                try {
+                    if (tracked.isShowing()) {
+                        tracked.dismiss();
+                    }
+                } catch (Throwable ignored) {}
+            }
         }
     }
 
