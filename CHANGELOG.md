@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.1.0-beta.1] - 2026-12-29
+
+### Added
+- **Live Dictation Panel Editor (Beta):** tap the pencil icon in the dictation panel (or long-press the background when the top bar is hidden) to pause recording and customize the panel live over your app.
+- **Custom Buttons and Two-Row Layout:** reorder, replace, remove, or add actions across both button rows (Select, Copy, Paste, Clear, Clear All, Language, Engine, Insert Target, Newline, Send, Punctuation, Word Backspace, Cancel, Done, Settings).
+- **Blocks, Size, and Adaptive Landscape Mode:** toggle top bar, status, waveform, timer, and tools row; adjust panel height and pause button position/size; landscape automatically switches the editor to a 2-column split layout and preserves active sessions across rotation.
+- **Presets, Surfaces, and Accents:** 4 presets (Standard, Minimal, Editor, One-Hand), 3 surface styles (Card, Liquid Glass with improved light-theme contrast, Capsule), and 6 accent colors, synced in JSON settings backup with a reset card in Gboard ASR Patches.
+
 ## [2.0.0] - 2026-12-29
 
 ### Added

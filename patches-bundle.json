@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-29T10:50:24",
-  "description": "## v2.0.0 (2026-12-29)\n\n- **Full 9-Patch Modular Standalone Bundle (No GboardSamsung Fork):** GigaAM-Dev & Cloud Voice (with selectable GigaAM GGUF / TinyASR / Cloud-only engine option), Voice Spacebar Trigger, External YDIC Dictionary, Per-app keyboard language, iOS Emoji, iOS Keyboard Sounds, Disable telemetry & federated learning, Remove promotional banners, and optional Standalone Package Rename.\n- **Works Everywhere:** applies directly on stock Gboard, in 1-pass Expert Mode alongside unmodified upstream vortexnode/GboardSamsung (in any source order), or in 2-pass over an already-patched GboardSamsung APK.\n- **One-Link Morphe Support:** add https://github.com/ElectroUndead/Gboard-ASR-Standalone once and toggle Pre-release patches inside Morphe Manager to try beta builds from dev.",
-  "download_url": "https://github.com/ElectroUndead/Gboard-ASR-Standalone/releases/download/v2.0.0/gboard-asr-standalone-2.0.0.mpp",
+  "created_at": "2026-12-29T10:51:19",
+  "description": "## v2.1.0-beta.1 (2026-12-29)\n\n- **Live Dictation Panel Editor (Beta):** tap the pencil icon in the dictation panel (or long-press the background if the top bar is hidden) to pause recording and customize the panel live over your app.\n- **Custom Buttons & Two-Row Layout:** reorder, replace, remove, or add actions across both button rows (Select, Copy, Paste, Clear, Clear All, Language, Engine, Insert Target, Newline, Send, Punctuation, Word Backspace, Cancel, Done, Settings).\n- **Blocks, Size & Adaptive Landscape Mode:** toggle top bar, status, waveform, timer, and tools row; adjust panel height and pause button position/size; landscape automatically switches the editor to a 2-column split layout and preserves active sessions across screen rotation.\n- **Presets, Surfaces & Accents:** 4 presets (Standard, Minimal, Editor, One-Hand), 3 surface styles (Card, Liquid Glass with improved light-theme contrast, Capsule), and 6 accent colors, backed up in voice JSON backup plus a reset card in Gboard ASR Patches.",
+  "download_url": "https://github.com/ElectroUndead/Gboard-ASR-Standalone/releases/download/v2.1.0-beta.1/gboard-asr-standalone-2.1.0-beta.1.mpp",
   "signature_download_url": "",
-  "version": "2.0.0"
+  "version": "2.1.0-beta.1"
 }
