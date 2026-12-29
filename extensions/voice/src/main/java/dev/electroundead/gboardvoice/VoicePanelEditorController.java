@@ -62,6 +62,7 @@ final class VoicePanelEditorController {
     private TextView liveResetBtn;
     private TextView liveCancelBtn;
     private TextView liveSaveBtn;
+    private View liveTopFade;
     private View liveBottomFade;
     private FrameLayout liveScrollHost;
     private ScrollView liveBodyScroll;
@@ -132,6 +133,9 @@ final class VoicePanelEditorController {
             }
             if (liveBodyScroll != null) {
                 liveBodyScroll.scrollTo(0, 0);
+            }
+            if (liveTopFade != null) {
+                liveTopFade.setVisibility(View.INVISIBLE);
             }
             return;
         }
@@ -284,7 +288,7 @@ final class VoicePanelEditorController {
         bodyScroll.setFillViewport(false);
         LinearLayout body = new LinearLayout(ctx);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(0, 0, VoicePanelTheme.dp(ctx, 8), VoicePanelTheme.dp(ctx, 12));
+        body.setPadding(0, VoicePanelTheme.dp(ctx, 2), VoicePanelTheme.dp(ctx, 2), VoicePanelTheme.dp(ctx, 12));
 
         if (activeTab == TAB_BUTTONS) {
             buildButtonsTab(ctx, body, p);
@@ -297,11 +301,6 @@ final class VoicePanelEditorController {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         final int targetScrollY = savedScrollY;
         bodyScroll.post(() -> bodyScroll.scrollTo(0, targetScrollY));
-        bodyScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
-            if (!suppressScrollCapture) {
-                savedScrollY = bodyScroll.getScrollY();
-            }
-        });
 
         scrollHost.addView(bodyScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -311,6 +310,18 @@ final class VoicePanelEditorController {
 
         int fadeBase = p.editorBgCol;
         int fadeTransparent = fadeBase & 0x00FFFFFF;
+        View topFade = new View(ctx);
+        topFade.setClickable(false);
+        topFade.setFocusable(false);
+        topFade.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{fadeBase, fadeTransparent}));
+        topFade.setVisibility(targetScrollY > 0 ? View.VISIBLE : View.INVISIBLE);
+        FrameLayout.LayoutParams topFadeLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, VoicePanelTheme.dp(ctx, 10));
+        topFadeLp.gravity = Gravity.TOP;
+        scrollHost.addView(topFade, topFadeLp);
+
         View bottomFade = new View(ctx);
         bottomFade.setClickable(false);
         bottomFade.setFocusable(false);
@@ -321,6 +332,14 @@ final class VoicePanelEditorController {
                 ViewGroup.LayoutParams.MATCH_PARENT, VoicePanelTheme.dp(ctx, 14));
         fadeLp.gravity = Gravity.BOTTOM;
         scrollHost.addView(bottomFade, fadeLp);
+
+        bodyScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+            if (!suppressScrollCapture) {
+                int sy = bodyScroll.getScrollY();
+                savedScrollY = sy;
+                topFade.setVisibility(sy > 0 ? View.VISIBLE : View.INVISIBLE);
+            }
+        });
 
         int maxBodyH = bodyHeightPxOverride > 0
                 ? bodyHeightPxOverride
@@ -370,6 +389,7 @@ final class VoicePanelEditorController {
         liveResetBtn = resetBtn;
         liveCancelBtn = cancelBtn;
         liveSaveBtn = saveBtn;
+        liveTopFade = topFade;
         liveBottomFade = bottomFade;
         liveBodyHeightPx = maxBodyH;
         return dock;
@@ -393,6 +413,14 @@ final class VoicePanelEditorController {
         dockBg.setStroke(dp, p.editorStrokeCol);
         liveDock.setBackground(dockBg);
 
+        if (liveTopFade != null) {
+            int fadeBase = p.editorBgCol;
+            int fadeTransparent = fadeBase & 0x00FFFFFF;
+            liveTopFade.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{fadeBase, fadeTransparent}));
+            liveTopFade.setVisibility(curScrollY > 0 ? View.VISIBLE : View.INVISIBLE);
+        }
         if (liveBottomFade != null) {
             int fadeBase = p.editorBgCol;
             int fadeTransparent = fadeBase & 0x00FFFFFF;
@@ -984,7 +1012,7 @@ final class VoicePanelEditorController {
         final TextView valTv = new TextView(ctx);
         valTv.setText(currentVal + unit);
         valTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        valTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        valTv.setTypeface(Typeface.DEFAULT_BOLD);
         valTv.setTextColor(p.accentFill);
         header.addView(valTv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));

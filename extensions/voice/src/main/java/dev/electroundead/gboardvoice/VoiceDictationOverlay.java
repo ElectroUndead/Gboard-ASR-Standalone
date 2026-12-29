@@ -421,7 +421,7 @@ public final class VoiceDictationOverlay {
             View panelCard,
             int screenWidthPx,
             int bottomInset,
-            boolean oneHandBackdropToBottom) {
+            boolean sheetBackdropToBottom) {
         LinearLayout panelRow = new LinearLayout(ims);
         panelRow.setOrientation(LinearLayout.HORIZONTAL);
         panelRow.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -429,15 +429,15 @@ public final class VoiceDictationOverlay {
         panelRow.setFocusable(false);
 
         int effPct = cfg.effectiveWidthPercent();
+        if (sheetBackdropToBottom) {
+            GradientDrawable sheetBg = new GradientDrawable();
+            sheetBg.setColor(p.dark ? 0xFF101218 : 0xFFE9EDF5);
+            float r = dp(ims, p.cornerDp);
+            sheetBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+            panelRow.setBackground(sheetBg);
+            panelRow.setPadding(0, 0, 0, dp(ims, p.bottomMarginDp) + bottomInset);
+        }
         if (cfg.isOneHand()) {
-            if (oneHandBackdropToBottom) {
-                GradientDrawable oneHandSheetBg = new GradientDrawable();
-                oneHandSheetBg.setColor(p.dark ? 0xFF101218 : 0xFFE9EDF5);
-                float r = dp(ims, p.cornerDp);
-                oneHandSheetBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-                panelRow.setBackground(oneHandSheetBg);
-                panelRow.setPadding(0, 0, 0, dp(ims, p.bottomMarginDp) + bottomInset);
-            }
             int sideMargin = dp(ims, Math.min(p.sideMarginDp, 6));
             int cardW = computeOneHandCardWidthPx(ims, screenWidthPx, effPct, sideMargin);
             LinearLayout sideRail = buildOneHandSideRail(ims, cfg, p, sEditMode);
@@ -555,7 +555,9 @@ public final class VoiceDictationOverlay {
         int safeBottomOffsetDp = usableHeightDp < 460
                 ? Math.min(cfg.bottomOffsetDp, 16)
                 : cfg.bottomOffsetDp;
-        boolean oneHandBackdropToBottom = !sEditMode && cfg.isOneHand() && cfg.bottomOffsetDp == 0;
+        boolean sheetBackdropToBottom = !sEditMode
+                && cfg.bottomOffsetDp == 0
+                && (cfg.isOneHand() || cfg.effectiveWidthPercent() < 99);
 
         boolean canReuseEditShell = canReusePopup
                 && sEditMode
@@ -647,7 +649,7 @@ public final class VoiceDictationOverlay {
             }
 
             LinearLayout panelRow = buildPortraitPanelRow(
-                    ims, cfg, p, panelCard, dm.widthPixels, bottomInset, oneHandBackdropToBottom);
+                    ims, cfg, p, panelCard, dm.widthPixels, bottomInset, sheetBackdropToBottom);
             sLivePanelRow = panelRow;
 
             if (sEditMode) {
@@ -663,7 +665,7 @@ public final class VoiceDictationOverlay {
             } else {
                 LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                if (oneHandBackdropToBottom) {
+                if (sheetBackdropToBottom) {
                     rowLp.bottomMargin = 0;
                 } else if (p.bottomMarginDp > 0 || safeBottomOffsetDp > 0) {
                     rowLp.bottomMargin = dp(ims, p.bottomMarginDp + safeBottomOffsetDp) + bottomInset;
@@ -941,7 +943,7 @@ public final class VoiceDictationOverlay {
                 lp.bottomMargin = dp(ims, 6) + inset;
                 dock.setLayoutParams(lp);
             }
-        } else if (cfg.isOneHand() && cfg.bottomOffsetDp == 0 && sLivePanelRow != null) {
+        } else if ((cfg.isOneHand() || cfg.effectiveWidthPercent() < 99) && cfg.bottomOffsetDp == 0 && sLivePanelRow != null) {
             sLivePanelRow.setPadding(0, 0, 0, dp(ims, p.bottomMarginDp) + inset);
         } else if (p.bottomMarginDp > 0 || cfg.bottomOffsetDp > 0) {
             View target = sLivePanelRow != null ? sLivePanelRow : panelCard;
@@ -964,7 +966,12 @@ public final class VoiceDictationOverlay {
             int targetMinHeightPx) {
         String provider = VoiceSettings.getProvider(ims);
         String engineName = formatProviderShort(ims, provider);
-        boolean narrow = cfg.isOneHand() || cfg.effectiveWidthPercent() <= 86;
+        DisplayMetrics cardDm = ims.getResources().getDisplayMetrics();
+        int screenWidthDp = Math.round(cardDm.widthPixels / Math.max(1f, cardDm.density));
+        int estCardWidthDp = landscapeSplit
+                ? Math.round(screenWidthDp * 0.52f)
+                : Math.round(screenWidthDp * (cfg.effectiveWidthPercent() / 100f));
+        boolean narrow = estCardWidthDp <= 340;
 
         FrameLayout cardShell = new FrameLayout(ims);
         cardShell.setClickable(true);
@@ -1330,7 +1337,9 @@ public final class VoiceDictationOverlay {
             statusTv.setTag(TAG_STATUS);
             String st = sStatusText;
             if (editPreview) {
-                st = "Превью · " + cfg.describeSummary();
+                String dims = cfg.effectiveWidthPercent() + "%\u00d7" + cfg.heightScale + "%"
+                        + (cfg.bottomOffsetDp > 0 ? " +" + cfg.bottomOffsetDp + "dp" : "");
+                st = "Превью · " + dims + " · " + cfg.describeSummary();
             } else if (st == null || st.isEmpty()) {
                 st = sPaused ? "На паузе" : (showModalPreviewBox ? "Слушаю…" : "Говорите…");
             }
