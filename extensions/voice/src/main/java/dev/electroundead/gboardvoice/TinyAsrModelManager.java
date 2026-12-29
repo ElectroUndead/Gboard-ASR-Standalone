@@ -56,7 +56,7 @@ public final class TinyAsrModelManager {
     }
 
     public static final ModelPack[] PACKS = {
-            new ModelPack("en-ru-uk", "Русский / English / Українська (~32 МБ)",
+            new ModelPack("en-ru-uk", "Русский / English / Українська (~36 МБ)",
                     new String[]{"ru", "en", "uk"},
                     new String[]{"Русский (ru)", "English (en)", "Українська (uk)"}),
             new ModelPack("fr-de", "Français / Deutsch (~31 МБ)",

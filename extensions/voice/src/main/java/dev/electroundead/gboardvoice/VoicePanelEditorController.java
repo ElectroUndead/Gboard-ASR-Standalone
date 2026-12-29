@@ -174,7 +174,8 @@ final class VoicePanelEditorController {
             tab.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             tab.setTextColor(active ? Color.WHITE : p.fgCol);
             tab.setGravity(Gravity.CENTER);
-            tab.setSingleLine(true);
+            tab.setMaxLines(1);
+            tab.setHorizontallyScrolling(false);
             tab.setEllipsize(TextUtils.TruncateAt.END);
             tab.setPadding(VoicePanelTheme.dp(ctx, 6), VoicePanelTheme.dp(ctx, 7),
                     VoicePanelTheme.dp(ctx, 6), VoicePanelTheme.dp(ctx, 7));
@@ -406,7 +407,7 @@ final class VoicePanelEditorController {
             body.addView(ctrlRow, clp);
         } else {
             TextView hint = new TextView(ctx);
-            hint.setText("Нажмите на кнопку на панели выше, чтобы двигать или заменить её, либо добавьте новую:");
+            hint.setText("Нажмите на кнопку на превью, чтобы двигать или заменить её, либо добавьте новую:");
             hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             hint.setTextColor(p.subCol);
             hint.setPadding(VoicePanelTheme.dp(ctx, 2), 0, VoicePanelTheme.dp(ctx, 2), VoicePanelTheme.dp(ctx, 6));
@@ -555,11 +556,12 @@ final class VoicePanelEditorController {
 
             TextView lbl = new TextView(ctx);
             lbl.setText(pickerChipText(meta, false));
-            lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            lbl.setSingleLine(true);
+            lbl.setMaxLines(1);
+            lbl.setHorizontallyScrolling(false);
             lbl.setEllipsize(TextUtils.TruncateAt.END);
             lbl.setTypeface(alreadyInRow ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
             lbl.setTextColor(fg);
+            applyChipAutoSize(lbl, 7, 11);
             box.addView(lbl, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return box;
@@ -568,7 +570,8 @@ final class VoicePanelEditorController {
         TextView chip = new TextView(ctx);
         chip.setText(pickerChipText(meta, alreadyInRow));
         chip.setContentDescription("Библиотека: " + meta.label);
-        chip.setSingleLine(true);
+        chip.setMaxLines(1);
+        chip.setHorizontallyScrolling(false);
         chip.setEllipsize(TextUtils.TruncateAt.END);
         chip.setGravity(Gravity.CENTER);
         chip.setTypeface(alreadyInRow ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
@@ -798,7 +801,12 @@ final class VoicePanelEditorController {
         lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         lbl.setTypeface(Typeface.DEFAULT_BOLD);
         lbl.setTextColor(p.subCol);
-        header.addView(lbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        lbl.setMaxLines(1);
+        lbl.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams lblLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lblLp.rightMargin = VoicePanelTheme.dp(ctx, 8);
+        header.addView(lbl, lblLp);
 
         final TextView valTv = new TextView(ctx);
         valTv.setText(currentVal + unit);
@@ -860,7 +868,8 @@ final class VoicePanelEditorController {
                 btn.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
                 btn.setTextColor(active ? Color.WHITE : p.fgCol);
                 btn.setGravity(Gravity.CENTER);
-                btn.setSingleLine(true);
+                btn.setMaxLines(1);
+                btn.setHorizontallyScrolling(false);
                 btn.setEllipsize(TextUtils.TruncateAt.END);
                 applyChipAutoSize(btn, 8, 12);
                 btn.setClickable(true);
@@ -931,11 +940,12 @@ final class VoicePanelEditorController {
 
                 TextView lbl = new TextView(ctx);
                 lbl.setText(VoicePanelConfig.getAccentLabel(accentId));
-                lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
                 lbl.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
                 lbl.setTextColor(p.fgCol);
-                lbl.setSingleLine(true);
+                lbl.setMaxLines(1);
+                lbl.setHorizontallyScrolling(false);
                 lbl.setEllipsize(TextUtils.TruncateAt.END);
+                applyChipAutoSize(lbl, 7, 11);
                 chip.addView(lbl);
 
                 chip.setOnClickListener(v -> {
@@ -969,7 +979,8 @@ final class VoicePanelEditorController {
             tv.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             tv.setTextColor(active ? Color.WHITE : p.fgCol);
             tv.setGravity(Gravity.CENTER);
-            tv.setSingleLine(true);
+            tv.setMaxLines(1);
+            tv.setHorizontallyScrolling(false);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             tv.setPadding(VoicePanelTheme.dp(ctx, 3), 0, VoicePanelTheme.dp(ctx, 3), 0);
             applyChipAutoSize(tv, 7, 11);
@@ -1000,7 +1011,8 @@ final class VoicePanelEditorController {
         tv.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         tv.setTextColor(on ? p.accentFill : p.subCol);
         tv.setGravity(Gravity.CENTER);
-        tv.setSingleLine(true);
+        tv.setMaxLines(1);
+        tv.setHorizontallyScrolling(false);
         tv.setEllipsize(TextUtils.TruncateAt.END);
         tv.setPadding(VoicePanelTheme.dp(ctx, 4), 0, VoicePanelTheme.dp(ctx, 4), 0);
         applyChipAutoSize(tv, 7, 11);
@@ -1037,7 +1049,8 @@ final class VoicePanelEditorController {
         tv.setTextColor(highlighted ? Color.WHITE : (enabled ? p.fgCol : p.subCol));
         tv.setAlpha(enabled ? 1f : 0.45f);
         tv.setGravity(Gravity.CENTER);
-        tv.setSingleLine(true);
+        tv.setMaxLines(1);
+        tv.setHorizontallyScrolling(false);
         tv.setEllipsize(TextUtils.TruncateAt.END);
         tv.setPadding(VoicePanelTheme.dp(ctx, 4), 0, VoicePanelTheme.dp(ctx, 4), 0);
         applyChipAutoSize(tv, 8, 11);
@@ -1057,7 +1070,8 @@ final class VoicePanelEditorController {
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextColor(fg);
         tv.setGravity(Gravity.CENTER);
-        tv.setSingleLine(true);
+        tv.setMaxLines(1);
+        tv.setHorizontallyScrolling(false);
         tv.setEllipsize(TextUtils.TruncateAt.END);
         tv.setPadding(VoicePanelTheme.dp(ctx, 4), 0, VoicePanelTheme.dp(ctx, 4), 0);
         applyChipAutoSize(tv, 8, 12);
@@ -1068,12 +1082,25 @@ final class VoicePanelEditorController {
     }
 
     private static void applyChipAutoSize(TextView tv, int minSp, int maxSp) {
+        android.util.DisplayMetrics dm = tv.getResources().getDisplayMetrics();
+        float cfgFontScale = tv.getResources().getConfiguration().fontScale;
+        float cappedScale = Math.max(0.95f, Math.min(1.12f, cfgFontScale > 0f ? cfgFontScale : 1.0f));
+        int maxPx = Math.max(1, Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, Math.max(minSp, maxSp) * cappedScale, dm)));
+        int minPx = Math.max(1, Math.min(maxPx, Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, Math.min(minSp, maxSp), dm))));
+        tv.setSingleLine(false);
         tv.setMaxLines(1);
-        if (Build.VERSION.SDK_INT >= 26 && maxSp > minSp) {
+        tv.setHorizontallyScrolling(false);
+        tv.setIncludeFontPadding(false);
+        if (Build.VERSION.SDK_INT >= 26 && maxPx > minPx) {
             tv.setAutoSizeTextTypeUniformWithConfiguration(
-                    minSp, maxSp, 1, TypedValue.COMPLEX_UNIT_SP);
+                    minPx, maxPx, 1, TypedValue.COMPLEX_UNIT_PX);
         } else {
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, maxSp);
+            if (Build.VERSION.SDK_INT >= 26) {
+                tv.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+            }
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, maxPx);
         }
     }
 

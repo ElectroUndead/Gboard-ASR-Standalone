@@ -1745,6 +1745,7 @@ public final class VoiceRuntime {
             }
             sComposingNeedsSpace = needSpace;
         }
+        ic.finishComposingText();
         String target = sComposingNeedsSpace ? (" " + trimmed) : trimmed;
         int probeLen = Math.max(sDirectSync.getCommittedLength(), target.length()) + 4;
         CharSequence actualBefore = ic.getTextBeforeCursor(Math.min(probeLen, 512), 0);
@@ -1755,7 +1756,6 @@ public final class VoiceRuntime {
         }
         ic.beginBatchEdit();
         try {
-            ic.finishComposingText();
             if (plan.deleteChars > 0) {
                 ic.deleteSurroundingText(plan.deleteChars, 0);
             }

@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -400,6 +401,14 @@ public final class VoiceDictationOverlay {
                 sEditMode ? 0 : bottomInset, landscapeSplit);
         sLivePanelCard = panelCard;
 
+        if (sEditMode) {
+            GradientDrawable editScrim = new GradientDrawable();
+            editScrim.setColor(p.dark ? 0xFF0E1117 : 0xFFE9EEF6);
+            float sr = dp(ims, 16);
+            editScrim.setCornerRadii(new float[]{sr, sr, sr, sr, 0, 0, 0, 0});
+            outerSheet.setBackground(editScrim);
+        }
+
         if (landscapeSplit) {
             outerSheet.setOrientation(LinearLayout.HORIZONTAL);
             outerSheet.setGravity(Gravity.BOTTOM);
@@ -412,9 +421,7 @@ public final class VoiceDictationOverlay {
             int splitSideMargin = Math.min(dp(ims, p.sideMarginDp), dp(ims, 10));
             cardLp.leftMargin = splitSideMargin;
             cardLp.rightMargin = splitSideMargin;
-            if (p.bottomMarginDp > 0) {
-                cardLp.bottomMargin = dp(ims, Math.min(p.bottomMarginDp, 6));
-            }
+            cardLp.bottomMargin = 0;
             previewHolder.addView(panelCard, cardLp);
 
             LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
@@ -445,7 +452,7 @@ public final class VoiceDictationOverlay {
             if (cfg.isOneHand()) {
                 if (oneHandBackdropToBottom) {
                     GradientDrawable oneHandSheetBg = new GradientDrawable();
-                    oneHandSheetBg.setColor(p.dark ? 0xF2101218 : 0xF2E9EDF5);
+                    oneHandSheetBg.setColor(p.dark ? 0xFF101218 : 0xFFE9EDF5);
                     float r = dp(ims, p.cornerDp);
                     oneHandSheetBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
                     panelRow.setBackground(oneHandSheetBg);
@@ -700,12 +707,14 @@ public final class VoiceDictationOverlay {
             int internalBottomInset,
             boolean landscapeSplit) {
         int baseH = dp(ims, dim.padH);
-        int extraGrabber = (cfg.isOneHand() && !landscapeSplit) ? dp(ims, 8) : 0;
+        int extraGrabber = (cfg.isOneHand() && !landscapeSplit) ? dp(ims, 10) : 0;
         int padL = baseH + (VoicePanelConfig.HAND_RIGHT.equals(cfg.handMode) ? extraGrabber : 0);
         int padR = baseH + (VoicePanelConfig.HAND_LEFT.equals(cfg.handMode) ? extraGrabber : 0);
         int topPad = Math.max(dp(ims, 4), dp(ims, dim.padTop) - dp(ims, 4));
-        int bottomPad = dp(ims, dim.padBottom)
-                + ((p.bottomMarginDp > 0 || cfg.bottomOffsetDp > 0 || sEditMode) ? 0 : internalBottomInset);
+        int bottomPad = landscapeSplit
+                ? dp(ims, 8)
+                : (dp(ims, dim.padBottom)
+                        + ((p.bottomMarginDp > 0 || cfg.bottomOffsetDp > 0 || sEditMode) ? 0 : internalBottomInset));
         root.setPadding(padL, topPad, padR, bottomPad);
     }
 
@@ -755,7 +764,7 @@ public final class VoiceDictationOverlay {
         cardShell.setClickable(true);
         cardShell.setFocusable(false);
         cardShell.setBackground(VoicePanelTheme.makePanelBackground(ims, p,
-                cfg.isOneHand() || cfg.bottomOffsetDp > 0 || cfg.effectiveWidthPercent() < 99));
+                landscapeSplit || cfg.isOneHand() || cfg.bottomOffsetDp > 0 || cfg.effectiveWidthPercent() < 99));
         cardShell.setClipToOutline(true);
         cardShell.setElevation(dp(ims, p.allCornersRounded || cfg.isOneHand() || cfg.bottomOffsetDp > 0 ? 16 : 12));
 
@@ -797,33 +806,62 @@ public final class VoiceDictationOverlay {
         HorizontalScrollView engineSwitcher = buildEngineSwitcher(ims, provider, p);
         HorizontalScrollView langSwitcher = buildLanguageSwitcher(ims, p);
 
-        // 1. Optional Top bar (overflow-proof in narrow one-hand widths)
+        // 1. Optional Top bar (adaptive fit without HorizontalScrollView clipping)
         if (cfg.showTopBar) {
             LinearLayout topBar = new LinearLayout(ims);
             topBar.setOrientation(LinearLayout.HORIZONTAL);
             topBar.setGravity(Gravity.CENTER_VERTICAL);
 
-            HorizontalScrollView pillsScroll = new HorizontalScrollView(ims);
-            pillsScroll.setHorizontalScrollBarEnabled(false);
-            pillsScroll.setHorizontalFadingEdgeEnabled(true);
-            pillsScroll.setFadingEdgeLength(dp(ims, 10));
-            pillsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
             LinearLayout pillsRow = new LinearLayout(ims);
             pillsRow.setOrientation(LinearLayout.HORIZONTAL);
-            pillsRow.setGravity(Gravity.CENTER_VERTICAL);
+            pillsRow.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
 
-            int pillPadH = dp(ims, narrow ? 7 : 9);
-            int pillGap = dp(ims, narrow ? 4 : 6);
+            DisplayMetrics dm = ims.getResources().getDisplayMetrics();
+            float cfgFontScale = ims.getResources().getConfiguration().fontScale;
+            float chromeScale = Math.max(0.95f, Math.min(1.06f, cfgFontScale > 0f ? cfgFontScale : 1.0f));
+            boolean compactChrome = narrow || landscapeSplit || cfgFontScale > 1.1f;
+
+            float basePillDp = (compactChrome ? 10.5f : 11.5f) * chromeScale;
+            float timerDp = (compactChrome ? 11.5f : 12.5f) * chromeScale;
+            int editSizeDp = (narrow || landscapeSplit) ? 28 : 30;
+            int editSizePx = dp(ims, editSizeDp);
+
+            int cardWpx;
+            if (landscapeSplit) {
+                cardWpx = Math.round(dm.widthPixels * 0.50f) - dp(ims, 36);
+            } else if (cfg.isOneHand()) {
+                cardWpx = computeOneHandCardWidthPx(ims, dm.widthPixels,
+                        cfg.effectiveWidthPercent(), dp(ims, Math.min(p.sideMarginDp, 6)));
+            } else if (cfg.effectiveWidthPercent() >= 99) {
+                cardWpx = dm.widthPixels - dp(ims, p.sideMarginDp) * 2;
+            } else {
+                cardWpx = Math.max(dp(ims, 240),
+                        Math.round(dm.widthPixels * (cfg.effectiveWidthPercent() / 100f)));
+            }
+            int cardInnerWpx = Math.max(dp(ims, 180), cardWpx - root.getPaddingLeft() - root.getPaddingRight());
+
+            int timerReservePx = 0;
+            if (cfg.showTimer) {
+                Paint tPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                tPaint.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+                tPaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, timerDp, dm));
+                timerReservePx = (int) Math.ceil(tPaint.measureText("00:00")) + dp(ims, 8);
+            }
+            int rightReservePx = editSizePx + dp(ims, 4) + editSizePx + dp(ims, 4) + timerReservePx;
+            int availPillsPx = Math.max(dp(ims, 60), cardInnerWpx - rightReservePx);
+
+            boolean isOffline = VoiceSettings.PROVIDER_GIGAAM_DEV.equals(provider)
+                    || VoiceSettings.PROVIDER_TINYASR.equals(provider);
+
+            List<TextView> pillViews = new ArrayList<>(3);
+            List<String> pillTexts = new ArrayList<>(3);
 
             TextView enginePill = new TextView(ims);
             enginePill.setTag(TAG_TITLE);
-            enginePill.setText(engineName + " \u25be");
-            enginePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, narrow ? 11 : 12);
+            String engineLabel = engineName + " \u25be";
+            enginePill.setText(engineLabel);
             enginePill.setTextColor(p.fgCol);
             enginePill.setTypeface(Typeface.DEFAULT_BOLD);
-            enginePill.setSingleLine(true);
-            enginePill.setEllipsize(TextUtils.TruncateAt.END);
-            enginePill.setPadding(pillPadH, dp(ims, 5), pillPadH, dp(ims, 5));
             enginePill.setBackground(VoicePanelTheme.makeRipplePill(ims, p.cardCol, p.strokeCol, 1, 12, p.rippleCol));
             enginePill.setClickable(true);
             enginePill.setFocusable(false);
@@ -845,20 +883,14 @@ public final class VoiceDictationOverlay {
                 VoiceRuntime.openSettingsFromOverlay();
                 return true;
             });
-            LinearLayout.LayoutParams epLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            epLp.rightMargin = pillGap;
-            pillsRow.addView(enginePill, epLp);
+            pillViews.add(enginePill);
+            pillTexts.add(engineLabel);
 
-            boolean isOffline = VoiceSettings.PROVIDER_GIGAAM_DEV.equals(provider)
-                    || VoiceSettings.PROVIDER_TINYASR.equals(provider);
             TextView modePill = new TextView(ims);
-            modePill.setText(isOffline ? (sStreamMode ? "Стрим" : "По кнопке") : "Облако");
-            modePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            String modeLabel = isOffline ? (sStreamMode ? "Стрим" : "По кнопке") : "Облако";
+            modePill.setText(modeLabel);
             modePill.setTextColor(sLocalStreamSupported ? p.accentFill : p.subCol);
             modePill.setTypeface(Typeface.DEFAULT_BOLD);
-            modePill.setSingleLine(true);
-            modePill.setPadding(pillPadH, dp(ims, 5), pillPadH, dp(ims, 5));
             modePill.setBackground(VoicePanelTheme.makeRipplePill(
                     ims, p.cardCol, sLocalStreamSupported ? p.accentFill : p.strokeCol, 1, 12, p.rippleCol));
             if (isOffline && !editPreview) {
@@ -869,19 +901,15 @@ public final class VoiceDictationOverlay {
                     VoiceRuntime.toggleDictationModeFromOverlay();
                 });
             }
-            LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            mpLp.rightMargin = pillGap;
-            pillsRow.addView(modePill, mpLp);
+            pillViews.add(modePill);
+            pillTexts.add(modeLabel);
 
             if (sLocalStreamSupported) {
                 TextView targetPill = new TextView(ims);
-                targetPill.setText(VoicePanelConfig.formatInsertTargetLabel(sDirectEditorInsert));
-                targetPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                String targetLabel = VoicePanelConfig.formatInsertTargetLabel(sDirectEditorInsert);
+                targetPill.setText(targetLabel);
                 targetPill.setTextColor(sDirectEditorInsert ? p.accentFill : p.subCol);
                 targetPill.setTypeface(Typeface.DEFAULT_BOLD);
-                targetPill.setSingleLine(true);
-                targetPill.setPadding(pillPadH, dp(ims, 5), pillPadH, dp(ims, 5));
                 targetPill.setBackground(VoicePanelTheme.makeRipplePill(
                         ims, p.cardCol, sDirectEditorInsert ? p.accentFill : p.strokeCol, 1, 12, p.rippleCol));
                 if (!editPreview) {
@@ -892,22 +920,96 @@ public final class VoiceDictationOverlay {
                         VoiceRuntime.toggleInsertTargetFromOverlay();
                     });
                 }
-                pillsRow.addView(targetPill, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                pillViews.add(targetPill);
+                pillTexts.add(targetLabel);
             }
 
-            pillsScroll.addView(pillsRow, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
-            LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+            int pillCount = pillViews.size();
+            int pillPadH = dp(ims, compactChrome ? 6 : 8);
+            int pillGap = dp(ims, compactChrome ? 4 : 5);
+            int pillPadV = dp(ims, 5);
+            int strokeBuffer = dp(ims, 2);
+
+            Paint pMeasure = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pMeasure.setTypeface(Typeface.DEFAULT_BOLD);
+            pMeasure.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, basePillDp, dm));
+            float[] natTextWidths = new float[pillCount];
+            float totalNatTextPx = 0f;
+            for (int i = 0; i < pillCount; i++) {
+                natTextWidths[i] = pMeasure.measureText(pillTexts.get(i));
+                totalNatTextPx += natTextWidths[i];
+            }
+            float totalNaturalPx = totalNatTextPx
+                    + pillCount * (pillPadH * 2 + strokeBuffer)
+                    + (pillCount - 1) * pillGap;
+
+            boolean useWeightedAutoSize = false;
+            float resolvedPillDp = basePillDp;
+            if (totalNaturalPx > availPillsPx) {
+                pillPadH = dp(ims, 4);
+                pillGap = dp(ims, 3);
+                pillPadV = dp(ims, 4);
+                int overhead = pillCount * (pillPadH * 2 + strokeBuffer) + (pillCount - 1) * pillGap;
+                float availTextPx = availPillsPx - overhead;
+                float candidateDp = (availTextPx > 0 && totalNatTextPx > 0)
+                        ? Math.min(basePillDp, basePillDp * (availTextPx / totalNatTextPx))
+                        : 0f;
+                if (candidateDp >= 8.5f) {
+                    resolvedPillDp = candidateDp;
+                    // Guard against rounding overshoot
+                    while (resolvedPillDp > 8.5f) {
+                        pMeasure.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, resolvedPillDp, dm));
+                        float sum = overhead;
+                        for (int i = 0; i < pillCount; i++) {
+                            sum += pMeasure.measureText(pillTexts.get(i));
+                        }
+                        if (sum <= availPillsPx) break;
+                        resolvedPillDp -= 0.25f;
+                    }
+                } else {
+                    useWeightedAutoSize = true;
+                }
+            }
+
+            int maxAutoPx = Math.max(dp(ims, 8), Math.round(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_DIP, basePillDp, dm)));
+            int minAutoPx = Math.max(1, dp(ims, 7));
+
+            for (int i = 0; i < pillCount; i++) {
+                TextView pill = pillViews.get(i);
+                pill.setIncludeFontPadding(false);
+                pill.setGravity(Gravity.CENTER);
+                pill.setPadding(pillPadH, pillPadV, pillPadH, pillPadV);
+                pill.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams plp;
+                if (useWeightedAutoSize) {
+                    float w = Math.max(1f, natTextWidths[i] + pillPadH * 2f);
+                    applyActionButtonAutoSizePx(pill, maxAutoPx, minAutoPx);
+                    plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w);
+                } else {
+                    pill.setSingleLine(true);
+                    pill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, resolvedPillDp);
+                    plp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                }
+                if (i < pillCount - 1) {
+                    plp.rightMargin = pillGap;
+                }
+                pillsRow.addView(pill, plp);
+            }
+
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            scrollLp.rightMargin = dp(ims, 4);
-            topBar.addView(pillsScroll, scrollLp);
+            rowLp.rightMargin = dp(ims, 4);
+            topBar.addView(pillsRow, rowLp);
 
             if (cfg.showTimer) {
                 TextView timerTv = new TextView(ims);
                 timerTv.setTag(TAG_TIMER);
                 timerTv.setText(formatTimerClock(sElapsedMs));
-                timerTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, narrow ? 12 : 13);
+                timerTv.setSingleLine(true);
+                timerTv.setIncludeFontPadding(false);
+                timerTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, timerDp);
                 timerTv.setTextColor(sPaused ? p.accentFill : p.recCol);
                 timerTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
                 timerTv.setPadding(dp(ims, 3), 0, dp(ims, 3), 0);
@@ -937,7 +1039,7 @@ public final class VoiceDictationOverlay {
                     enterEditMode(ims);
                 }
             });
-            LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(dp(ims, 30), dp(ims, 30));
+            LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(editSizePx, editSizePx);
             editLp.rightMargin = dp(ims, 4);
             topBar.addView(editBtn, editLp);
 
@@ -953,7 +1055,7 @@ public final class VoiceDictationOverlay {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 VoiceRuntime.cancelDictationFromOverlay();
             });
-            topBar.addView(closeBtn, new LinearLayout.LayoutParams(dp(ims, 30), dp(ims, 30)));
+            topBar.addView(closeBtn, new LinearLayout.LayoutParams(editSizePx, editSizePx));
 
             root.addView(topBar, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1146,7 +1248,7 @@ public final class VoiceDictationOverlay {
         // 5. Inner side-edge horizontal drag handle when in One-Hand mode
         if (cfg.isOneHand() && !landscapeSplit) {
             View edgeHandle = buildSideWidthGrabber(ims, cfg, p);
-            FrameLayout.LayoutParams edgeLp = new FrameLayout.LayoutParams(dp(ims, 12), dp(ims, 56));
+            FrameLayout.LayoutParams edgeLp = new FrameLayout.LayoutParams(dp(ims, 10), dp(ims, 56));
             edgeLp.gravity = Gravity.CENTER_VERTICAL
                     | (VoicePanelConfig.HAND_RIGHT.equals(cfg.handMode) ? Gravity.START : Gravity.END);
             cardShell.addView(edgeHandle, edgeLp);
@@ -1250,7 +1352,7 @@ public final class VoiceDictationOverlay {
 
         View pill = new View(ims);
         GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setColor(VoicePanelTheme.withAlpha(p.accentFill, 0x88));
+        pillBg.setColor(VoicePanelTheme.withAlpha(p.subCol, 0x77));
         pillBg.setCornerRadius(dp(ims, 3));
         pill.setBackground(pillBg);
         FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(dp(ims, 3), dp(ims, 28));
@@ -1304,7 +1406,7 @@ public final class VoiceDictationOverlay {
 
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    pillBg.setColor(VoicePanelTheme.withAlpha(p.accentFill, 0x88));
+                    pillBg.setColor(VoicePanelTheme.withAlpha(p.subCol, 0x77));
                     if (!committed[0] && moved[0] && latestPct[0] != startPct[0]) {
                         committed[0] = true;
                         moved[0] = false;
@@ -1353,6 +1455,9 @@ public final class VoiceDictationOverlay {
         int gapDp = ultraTight ? 3 : ((narrow || totalSlots >= 5) ? 4 : 6);
         int baseSp = totalSlots >= 5 ? 10 : (rowIndex == 0 ? 11 : 12);
         int textSp = (narrow && totalSlots >= 4) ? Math.max(9, baseSp - 1) : baseSp;
+        int effCornerDp = (narrow && totalSlots >= 5)
+                ? Math.min(cornerDp, 11)
+                : (totalSlots >= 5 ? Math.min(cornerDp, 13) : cornerDp);
 
         for (int i = 0; i < count; i++) {
             final int idx = i;
@@ -1365,7 +1470,7 @@ public final class VoiceDictationOverlay {
                     && sEditorController.getSelectedIndex() == idx;
 
             View btn = buildActionButton(
-                    ims, cfg, actionId, meta, cornerDp, textSp, p, isSelected, editPreview, narrow,
+                    ims, cfg, actionId, meta, effCornerDp, textSp, p, isSelected, editPreview, narrow,
                     ultraTight, rowIndex, idx, engineSwitcher, langSwitcher);
 
             boolean useFixedCompact = meta.compactIcon && totalSlots <= 4;
@@ -1395,7 +1500,7 @@ public final class VoiceDictationOverlay {
             plusBtn.setClickable(true);
             plusBtn.setFocusable(false);
             plusBtn.setBackground(VoicePanelTheme.makeRipplePill(
-                    ims, p.accentSoft, p.accentFill, 1, cornerDp, p.rippleCol));
+                    ims, p.accentSoft, p.accentFill, 1, effCornerDp, p.rippleCol));
             plusBtn.addView(new VoicePanelTheme.PlusIconView(ims, p.accentFill),
                     new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             plusBtn.setOnClickListener(v -> {
@@ -1461,11 +1566,12 @@ public final class VoiceDictationOverlay {
             tv.setTextColor(fg);
             tv.setTypeface(Typeface.DEFAULT_BOLD);
             tv.setGravity(Gravity.CENTER);
-            tv.setSingleLine(true);
             tv.setMaxLines(1);
+            tv.setHorizontallyScrolling(false);
+            tv.setIncludeFontPadding(false);
             tv.setEllipsize(TextUtils.TruncateAt.END);
-            tv.setPadding(dp(ims, ultraTight ? 1 : (narrow ? 2 : 4)), 0,
-                    dp(ims, ultraTight ? 1 : (narrow ? 2 : 4)), 0);
+            int padH = dp(ims, ultraTight ? 4 : (narrow ? 5 : 6));
+            tv.setPadding(padH, 0, padH, 0);
             applyActionButtonAutoSize(tv, resolvedSp, ultraTight ? 6 : 7);
             tv.setBackground(VoicePanelTheme.makeRipplePill(ims, fill, stroke, strokeDp, cornerDp, p.rippleCol));
             if (VoicePanelConfig.ACTION_COPY.equals(actionId)) {
@@ -1521,18 +1627,31 @@ public final class VoiceDictationOverlay {
     }
 
     private static void applyActionButtonAutoSize(TextView tv, int maxSp, int floorSp) {
-        int maxInt = Math.max(floorSp, maxSp);
-        int minInt = Math.min(maxInt, floorSp);
-        if (Build.VERSION.SDK_INT >= 26) {
-            if (maxInt > minInt) {
-                tv.setAutoSizeTextTypeUniformWithConfiguration(
-                        minInt, maxInt, 1, TypedValue.COMPLEX_UNIT_SP);
-            } else {
-                tv.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, maxInt);
-            }
+        DisplayMetrics dm = tv.getResources().getDisplayMetrics();
+        float cfgFontScale = tv.getResources().getConfiguration().fontScale;
+        float cappedScale = Math.max(0.95f, Math.min(1.12f, cfgFontScale > 0f ? cfgFontScale : 1.0f));
+        int maxPx = Math.max(1, Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, Math.max(floorSp, maxSp) * cappedScale, dm)));
+        int minPx = Math.max(1, Math.min(maxPx, Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, Math.min(maxSp, floorSp), dm))));
+        applyActionButtonAutoSizePx(tv, maxPx, minPx);
+    }
+
+    private static void applyActionButtonAutoSizePx(TextView tv, int maxPx, int minPx) {
+        int clampedMax = Math.max(1, maxPx);
+        int clampedMin = Math.max(1, Math.min(clampedMax, minPx));
+        tv.setSingleLine(false);
+        tv.setMaxLines(1);
+        tv.setHorizontallyScrolling(false);
+        tv.setIncludeFontPadding(false);
+        if (Build.VERSION.SDK_INT >= 26 && clampedMax > clampedMin) {
+            tv.setAutoSizeTextTypeUniformWithConfiguration(
+                    clampedMin, clampedMax, 1, TypedValue.COMPLEX_UNIT_PX);
         } else {
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, maxInt);
+            if (Build.VERSION.SDK_INT >= 26) {
+                tv.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+            }
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, clampedMax);
         }
     }
 
@@ -1769,7 +1888,7 @@ public final class VoiceDictationOverlay {
         int textPrimary = dark ? 0xFFF2F4F7 : 0xFF14161A;
         int textSecondary = dark ? 0xFF9EA4B0 : 0xFF667085;
         int cardColor = dark ? 0xFF1F2229 : 0xFFFFFFFF;
-        int strokeColor = dark ? 0x665A9BFF : 0x4D5A9BFF;
+        int strokeColor = dark ? 0x995A9BFF : 0x805A9BFF;
         int previewBgColor = dark ? 0xFF282C35 : 0xFFF3F5F8;
         int accent = 0xFF5A9BFF;
 
@@ -1780,12 +1899,14 @@ public final class VoiceDictationOverlay {
 
         LinearLayout card = new LinearLayout(ims);
         card.setOrientation(LinearLayout.VERTICAL);
+        card.setMinimumHeight(dp(ims, 44));
         card.setPadding(dp(ims, 14), dp(ims, 11), dp(ims, 14), dp(ims, 11));
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(cardColor);
         cardBg.setCornerRadius(dp(ims, 18));
-        cardBg.setStroke(dp(ims, 1), strokeColor);
+        cardBg.setStroke(Math.max(1, dp(ims, 1)), strokeColor);
         card.setBackground(cardBg);
+        card.setClipToOutline(true);
         card.setElevation(dp(ims, 6));
 
         LinearLayout row = new LinearLayout(ims);
@@ -1868,9 +1989,9 @@ public final class VoiceDictationOverlay {
         FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         cardLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        cardLp.leftMargin = dp(ims, 10);
-        cardLp.rightMargin = dp(ims, 10);
-        cardLp.topMargin = Math.max(dp(ims, 4), Math.min(keyboardTopInHost + dp(ims, 4), maxTop));
+        cardLp.leftMargin = dp(ims, 6);
+        cardLp.rightMargin = dp(ims, 6);
+        cardLp.topMargin = Math.max(dp(ims, 2), Math.min(keyboardTopInHost + dp(ims, 2), maxTop));
         container.addView(card, cardLp);
 
         host.addView(container, new FrameLayout.LayoutParams(

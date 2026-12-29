@@ -217,8 +217,8 @@ final class VoicePanelTheme {
         int baseWaveW = scaleInt(128, hScale, 108, 144);
         int waveWidthDp = Math.max(82, Math.round(baseWaveW * (narrow ? (effWidth / 100f) : 1f)));
         int waveHeightDp = scaleInt(38, hScale, 26, 48);
-        int row1HeightDp = scaleInt(34, hScale, 27, 46);
-        int row2HeightDp = scaleInt(40, hScale, 33, 52);
+        int row1HeightDp = scaleInt(34, hScale, 27, 42);
+        int row2HeightDp = scaleInt(40, hScale, 33, 46);
         int rowGapDp = scaleInt(8, hScale, 5, 11);
 
         return new Dimensions(

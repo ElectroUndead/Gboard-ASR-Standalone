@@ -66,7 +66,7 @@ public final class VoiceSettingsActivity extends Activity {
 
     private static final String[][] PROVIDERS = {
             {VoiceSettings.PROVIDER_GIGAAM_DEV, "GigaAM (офлайн, GGUF)"},
-            {VoiceSettings.PROVIDER_TINYASR, "TinyASR (офлайн, ~32 МБ)"},
+            {VoiceSettings.PROVIDER_TINYASR, "TinyASR (офлайн, ~36 МБ)"},
             {VoiceSettings.PROVIDER_ELEVENLABS, "ElevenLabs Scribe v2"},
             {VoiceSettings.PROVIDER_DEEPGRAM, "Deepgram Nova-3"},
             {VoiceSettings.PROVIDER_GROQ, "Groq Whisper v3 Turbo"},
