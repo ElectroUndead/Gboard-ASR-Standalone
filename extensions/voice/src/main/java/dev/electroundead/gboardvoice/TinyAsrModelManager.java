@@ -32,6 +32,12 @@ public final class TinyAsrModelManager {
     private static final long MIN_MODEL_BYTES = 10L * 1024L * 1024L;
     private static final long MIN_VAD_BYTES = 500L * 1024L;
     private static final long MIN_LID_BYTES = 500L * 1024L;
+    public static final float MIN_LID_CONFIDENCE = 0.45f;
+
+    /** Rejects low-confidence TinyLID guesses caused by silence or background noise. */
+    public static boolean shouldAcceptLidResult(String lang, float probability) {
+        return lang != null && !lang.trim().isEmpty() && probability >= MIN_LID_CONFIDENCE;
+    }
 
     public static final class ModelPack {
         public final String id;

@@ -56,6 +56,7 @@ public final class VoiceDictationOverlay {
     private static final String TAG_PAUSE_ICON = "gigaam_dictation_pause_icon";
     private static final String TAG_COPY_BTN = "gigaam_dictation_copy_btn";
     private static final String TAG_LANG_BTN = "gigaam_dictation_lang_btn";
+    private static final String TAG_LANG_SWITCHER_ROW = "gigaam_dictation_lang_row";
     private static final String TAG_PTT_HINT = "gigaam_dictation_ptt_hint";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -166,6 +167,26 @@ public final class VoiceDictationOverlay {
                 View langBtn = modal.findViewWithTag(TAG_LANG_BTN);
                 if (langBtn instanceof TextView) {
                     ((TextView) langBtn).setText(formatLanguageButtonLabel(ims));
+                }
+                View langRow = modal.findViewWithTag(TAG_LANG_SWITCHER_ROW);
+                if (langRow instanceof LinearLayout) {
+                    VoicePanelConfig cfg = VoiceSettings.getPanelConfig(ims);
+                    VoicePanelTheme.Palette p = VoicePanelTheme.resolvePalette(ims, cfg);
+                    String current = VoiceRuntime.getCurrentLanguageCodeForOverlay(ims);
+                    LinearLayout row = (LinearLayout) langRow;
+                    for (int i = 0; i < row.getChildCount(); i++) {
+                        View child = row.getChildAt(i);
+                        if (!(child instanceof TextView) || !(child.getTag() instanceof String)) continue;
+                        String code = (String) child.getTag();
+                        boolean active = code.equalsIgnoreCase(current)
+                                || (VoiceSettings.GIGAAM_MULTI_LANG_AUTO.equals(code) && "авто".equals(current));
+                        TextView chip = (TextView) child;
+                        chip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                        chip.setTextColor(active ? Color.WHITE : p.fgCol);
+                        chip.setBackground(VoicePanelTheme.makeRipplePill(
+                                ims, active ? p.accentFill : p.cardCol,
+                                active ? p.accentFill : p.strokeCol, 1, 12, p.rippleCol));
+                    }
                 }
             } catch (Throwable ignored) {}
         });
@@ -1895,6 +1916,7 @@ public final class VoiceDictationOverlay {
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.setVisibility(View.GONE);
         LinearLayout row = new LinearLayout(ims);
+        row.setTag(TAG_LANG_SWITCHER_ROW);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(ims, 6), 0, dp(ims, 2));
@@ -1907,6 +1929,7 @@ public final class VoiceDictationOverlay {
             boolean active = code.equalsIgnoreCase(current)
                     || (VoiceSettings.GIGAAM_MULTI_LANG_AUTO.equals(code) && "авто".equals(current));
             TextView chip = new TextView(ims);
+            chip.setTag(code);
             chip.setText(shortLabel);
             chip.setContentDescription(choices[i][2]);
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);

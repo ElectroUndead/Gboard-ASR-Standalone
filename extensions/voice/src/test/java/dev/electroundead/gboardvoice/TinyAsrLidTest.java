@@ -50,4 +50,14 @@ public class TinyAsrLidTest {
         assertEquals("Авто (по голосу · TinyLID)", VoiceSettings.formatTinyAsrLangFull(VoiceSettings.TINYASR_LANG_AUTO_VOICE));
         assertEquals("Авто (по раскладке)", VoiceSettings.formatTinyAsrLangFull(VoiceSettings.TINYASR_LANG_AUTO_LAYOUT));
     }
+
+    @Test
+    public void shouldAcceptLidResultRejectsLowConfidenceNoise() {
+        assertFalse(TinyAsrModelManager.shouldAcceptLidResult("uk", 0.0441f));
+        assertFalse(TinyAsrModelManager.shouldAcceptLidResult("en", 0.44f));
+        assertFalse(TinyAsrModelManager.shouldAcceptLidResult("", 0.99f));
+        assertFalse(TinyAsrModelManager.shouldAcceptLidResult(null, 0.99f));
+        assertTrue(TinyAsrModelManager.shouldAcceptLidResult("ru", 0.45f));
+        assertTrue(TinyAsrModelManager.shouldAcceptLidResult("ru", 0.7851f));
+    }
 }
