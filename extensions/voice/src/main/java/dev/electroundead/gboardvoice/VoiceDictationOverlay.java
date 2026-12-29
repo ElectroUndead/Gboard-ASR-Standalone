@@ -95,6 +95,10 @@ public final class VoiceDictationOverlay {
     private static int sLiveScreenW = 0;
     private static int sLiveBottomInset = 0;
     private static boolean sLiveLandscapeSplit = false;
+    private static LinearLayout sLiveOuterSheet = null;
+    private static FrameLayout sLivePreviewSlot = null;
+    private static boolean sLiveWasEditMode = false;
+    private static boolean sLiveWasLandscapeSplit = false;
     private static Runnable sUndoExpireRunnable = null;
     private static boolean sUndoBannerActive = false;
 
@@ -276,6 +280,10 @@ public final class VoiceDictationOverlay {
         sLiveScreenW = 0;
         sLiveBottomInset = 0;
         sLiveLandscapeSplit = false;
+        sLiveOuterSheet = null;
+        sLivePreviewSlot = null;
+        sLiveWasEditMode = false;
+        sLiveWasLandscapeSplit = false;
     }
 
     private static void applyLiveDimensionPreview(InputMethodService ims, VoicePanelConfig cfg, String statusOverride) {
@@ -399,6 +407,71 @@ public final class VoiceDictationOverlay {
         return set;
     }
 
+    private static ChangeBounds makeBoundsOnlyTransition(long boundsMs) {
+        ChangeBounds cb = new ChangeBounds();
+        cb.setDuration(boundsMs);
+        cb.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
+        return cb;
+    }
+
+    private static LinearLayout buildPortraitPanelRow(
+            InputMethodService ims,
+            VoicePanelConfig cfg,
+            VoicePanelTheme.Palette p,
+            View panelCard,
+            int screenWidthPx,
+            int bottomInset,
+            boolean oneHandBackdropToBottom) {
+        LinearLayout panelRow = new LinearLayout(ims);
+        panelRow.setOrientation(LinearLayout.HORIZONTAL);
+        panelRow.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        panelRow.setClickable(false);
+        panelRow.setFocusable(false);
+
+        int effPct = cfg.effectiveWidthPercent();
+        if (cfg.isOneHand()) {
+            if (oneHandBackdropToBottom) {
+                GradientDrawable oneHandSheetBg = new GradientDrawable();
+                oneHandSheetBg.setColor(p.dark ? 0xFF101218 : 0xFFE9EDF5);
+                float r = dp(ims, p.cornerDp);
+                oneHandSheetBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+                panelRow.setBackground(oneHandSheetBg);
+                panelRow.setPadding(0, 0, 0, dp(ims, p.bottomMarginDp) + bottomInset);
+            }
+            int sideMargin = dp(ims, Math.min(p.sideMarginDp, 6));
+            int cardW = computeOneHandCardWidthPx(ims, screenWidthPx, effPct, sideMargin);
+            LinearLayout sideRail = buildOneHandSideRail(ims, cfg, p, sEditMode);
+            LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            railLp.gravity = Gravity.CENTER_VERTICAL;
+
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (VoicePanelConfig.HAND_RIGHT.equals(cfg.handMode)) {
+                cardLp.rightMargin = sideMargin;
+                panelRow.addView(sideRail, railLp);
+                panelRow.addView(panelCard, cardLp);
+            } else {
+                cardLp.leftMargin = sideMargin;
+                panelRow.addView(panelCard, cardLp);
+                panelRow.addView(sideRail, railLp);
+            }
+        } else if (effPct >= 99) {
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            int sideMargin = dp(ims, p.sideMarginDp);
+            cardLp.leftMargin = sideMargin;
+            cardLp.rightMargin = sideMargin;
+            panelRow.addView(panelCard, cardLp);
+        } else {
+            int cardW = Math.max(dp(ims, 240), Math.round(screenWidthPx * (effPct / 100f)));
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
+            panelRow.addView(panelCard, cardLp);
+        }
+        return panelRow;
+    }
+
     private static void beginSwitcherTransition(View switcher) {
         if (switcher != null && switcher.getParent() instanceof ViewGroup) {
             ViewGroup parent = (ViewGroup) switcher.getParent();
@@ -479,6 +552,58 @@ public final class VoiceDictationOverlay {
                 sEditMode ? 0 : bottomInset, landscapeSplit, targetMinHeightPx);
         sLivePanelCard = panelCard;
 
+        int safeBottomOffsetDp = usableHeightDp < 460
+                ? Math.min(cfg.bottomOffsetDp, 16)
+                : cfg.bottomOffsetDp;
+        boolean oneHandBackdropToBottom = !sEditMode && cfg.isOneHand() && cfg.bottomOffsetDp == 0;
+
+        boolean canReuseEditShell = canReusePopup
+                && sEditMode
+                && sLiveWasEditMode
+                && sEditorController != null
+                && sLiveOuterSheet != null
+                && sLivePreviewSlot != null
+                && sLiveOuterSheet.getParent() == modal
+                && landscapeSplit == sLiveWasLandscapeSplit;
+        if (canReuseEditShell) {
+            GradientDrawable editScrim = new GradientDrawable();
+            editScrim.setColor(p.dark ? 0xFF0E1117 : 0xFFE9EEF6);
+            float sr = dp(ims, 16);
+            editScrim.setCornerRadii(new float[]{sr, sr, sr, sr, 0, 0, 0, 0});
+            sLiveOuterSheet.setBackground(editScrim);
+
+            TransitionManager.endTransitions(sLiveOuterSheet);
+            TransitionManager.beginDelayedTransition(sLiveOuterSheet, makeBoundsOnlyTransition(170L));
+
+            sLivePreviewSlot.removeAllViews();
+            if (landscapeSplit) {
+                sLivePanelRow = null;
+                FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cardLp.gravity = Gravity.BOTTOM;
+                int splitSideMargin = Math.min(dp(ims, p.sideMarginDp), dp(ims, 10));
+                cardLp.leftMargin = splitSideMargin;
+                cardLp.rightMargin = splitSideMargin;
+                cardLp.bottomMargin = 0;
+                sLivePreviewSlot.addView(panelCard, cardLp);
+            } else {
+                LinearLayout panelRow = buildPortraitPanelRow(
+                        ims, cfg, p, panelCard, dm.widthPixels, bottomInset, false);
+                sLivePanelRow = panelRow;
+                FrameLayout.LayoutParams rowLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rowLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+                rowLp.bottomMargin = dp(ims, Math.min(safeBottomOffsetDp, 24));
+                sLivePreviewSlot.addView(panelRow, rowLp);
+            }
+
+            int bodyDp = VoicePanelEditorController.computeBodyHeightDp(
+                    landscapeSplit, heightDp, sEditorController.isPickerOpen(), navInsetDpForEditor, cfg.heightScale);
+            if (sEditorController.refreshInPlace(dp(ims, bodyDp))) {
+                return;
+            }
+        }
+
         if (sEditMode) {
             GradientDrawable editScrim = new GradientDrawable();
             editScrim.setColor(p.dark ? 0xFF0E1117 : 0xFFE9EEF6);
@@ -487,7 +612,9 @@ public final class VoiceDictationOverlay {
             outerSheet.setBackground(editScrim);
         }
 
+        FrameLayout editPreviewSlot = null;
         if (landscapeSplit) {
+            sLivePanelRow = null;
             outerSheet.setOrientation(LinearLayout.HORIZONTAL);
             outerSheet.setGravity(Gravity.BOTTOM);
             outerSheet.setPadding(dp(ims, 8), dp(ims, 4), dp(ims, 8), dp(ims, 6) + bottomInset);
@@ -501,6 +628,7 @@ public final class VoiceDictationOverlay {
             cardLp.rightMargin = splitSideMargin;
             cardLp.bottomMargin = 0;
             previewHolder.addView(panelCard, cardLp);
+            editPreviewSlot = previewHolder;
 
             LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.05f);
@@ -518,69 +646,30 @@ public final class VoiceDictationOverlay {
                 outerSheet.setPadding(0, dp(ims, 4), 0, 0);
             }
 
-            LinearLayout panelRow = new LinearLayout(ims);
-            panelRow.setOrientation(LinearLayout.HORIZONTAL);
-            panelRow.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            panelRow.setClickable(false);
-            panelRow.setFocusable(false);
+            LinearLayout panelRow = buildPortraitPanelRow(
+                    ims, cfg, p, panelCard, dm.widthPixels, bottomInset, oneHandBackdropToBottom);
             sLivePanelRow = panelRow;
 
-            int effPct = cfg.effectiveWidthPercent();
-            boolean oneHandBackdropToBottom = !sEditMode && cfg.isOneHand() && cfg.bottomOffsetDp == 0;
-            if (cfg.isOneHand()) {
-                if (oneHandBackdropToBottom) {
-                    GradientDrawable oneHandSheetBg = new GradientDrawable();
-                    oneHandSheetBg.setColor(p.dark ? 0xFF101218 : 0xFFE9EDF5);
-                    float r = dp(ims, p.cornerDp);
-                    oneHandSheetBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-                    panelRow.setBackground(oneHandSheetBg);
-                    panelRow.setPadding(0, 0, 0, dp(ims, p.bottomMarginDp) + bottomInset);
-                }
-                int sideMargin = dp(ims, Math.min(p.sideMarginDp, 6));
-                int cardW = computeOneHandCardWidthPx(ims, dm.widthPixels, effPct, sideMargin);
-                LinearLayout sideRail = buildOneHandSideRail(ims, cfg, p, sEditMode);
-                LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                railLp.gravity = Gravity.CENTER_VERTICAL;
-
-                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                        cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
-                if (VoicePanelConfig.HAND_RIGHT.equals(cfg.handMode)) {
-                    cardLp.rightMargin = sideMargin;
-                    panelRow.addView(sideRail, railLp);
-                    panelRow.addView(panelCard, cardLp);
-                } else {
-                    cardLp.leftMargin = sideMargin;
-                    panelRow.addView(panelCard, cardLp);
-                    panelRow.addView(sideRail, railLp);
-                }
-            } else if (effPct >= 99) {
-                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                int sideMargin = dp(ims, p.sideMarginDp);
-                cardLp.leftMargin = sideMargin;
-                cardLp.rightMargin = sideMargin;
-                panelRow.addView(panelCard, cardLp);
-            } else {
-                int cardW = Math.max(dp(ims, 240), Math.round(dm.widthPixels * (effPct / 100f)));
-                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                        cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
-                panelRow.addView(panelCard, cardLp);
-            }
-
-            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            int safeBottomOffsetDp = usableHeightDp < 460
-                    ? Math.min(cfg.bottomOffsetDp, 16)
-                    : cfg.bottomOffsetDp;
             if (sEditMode) {
+                FrameLayout previewSlot = new FrameLayout(ims);
+                FrameLayout.LayoutParams rowLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rowLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
                 rowLp.bottomMargin = dp(ims, Math.min(safeBottomOffsetDp, 24));
-            } else if (oneHandBackdropToBottom) {
-                rowLp.bottomMargin = 0;
-            } else if (p.bottomMarginDp > 0 || safeBottomOffsetDp > 0) {
-                rowLp.bottomMargin = dp(ims, p.bottomMarginDp + safeBottomOffsetDp) + bottomInset;
+                previewSlot.addView(panelRow, rowLp);
+                editPreviewSlot = previewSlot;
+                outerSheet.addView(previewSlot, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            } else {
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (oneHandBackdropToBottom) {
+                    rowLp.bottomMargin = 0;
+                } else if (p.bottomMarginDp > 0 || safeBottomOffsetDp > 0) {
+                    rowLp.bottomMargin = dp(ims, p.bottomMarginDp + safeBottomOffsetDp) + bottomInset;
+                }
+                outerSheet.addView(panelRow, rowLp);
             }
-            outerSheet.addView(panelRow, rowLp);
 
             if (sEditMode && sEditorController != null) {
                 int portraitBodyDp = VoicePanelEditorController.computeBodyHeightDp(
@@ -595,6 +684,11 @@ public final class VoiceDictationOverlay {
                 outerSheet.addView(editorDock, dockLp);
             }
         }
+
+        sLiveOuterSheet = outerSheet;
+        sLivePreviewSlot = sEditMode ? editPreviewSlot : null;
+        sLiveWasEditMode = sEditMode;
+        sLiveWasLandscapeSplit = landscapeSplit;
 
         FrameLayout.LayoutParams sheetLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);

@@ -55,11 +55,18 @@ final class VoicePanelEditorController {
     private int pickerMode = PICKER_NONE;
     private int pickerTargetRow = 0;
     private int savedScrollY = 0;
+    private boolean suppressScrollCapture = false;
     private Context liveCtx;
+    private LinearLayout liveDock;
     private TextView[] liveTabs;
+    private TextView liveResetBtn;
+    private TextView liveCancelBtn;
+    private TextView liveSaveBtn;
+    private View liveBottomFade;
     private FrameLayout liveScrollHost;
     private ScrollView liveBodyScroll;
     private LinearLayout liveBody;
+    private int liveBodyHeightPx;
 
     VoicePanelEditorController(VoicePanelConfig initial, Callbacks callbacks) {
         this(initial, TAB_BUTTONS, callbacks);
@@ -146,6 +153,7 @@ final class VoicePanelEditorController {
     void onPreviewButtonClicked(int rowIndex, int index) {
         List<String> row = draft.getRow(rowIndex);
         if (index < 0 || index >= row.size()) return;
+        if (activeTab != TAB_BUTTONS) savedScrollY = 0;
         activeTab = TAB_BUTTONS;
         pickerMode = PICKER_NONE;
         if (selectedRow == rowIndex && selectedIndex == index) {
@@ -159,6 +167,7 @@ final class VoicePanelEditorController {
     }
 
     void onPreviewAddClicked(int rowIndex) {
+        if (activeTab != TAB_BUTTONS) savedScrollY = 0;
         activeTab = TAB_BUTTONS;
         selectedRow = -1;
         selectedIndex = -1;
@@ -288,7 +297,11 @@ final class VoicePanelEditorController {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         final int targetScrollY = savedScrollY;
         bodyScroll.post(() -> bodyScroll.scrollTo(0, targetScrollY));
-        bodyScroll.getViewTreeObserver().addOnScrollChangedListener(() -> savedScrollY = bodyScroll.getScrollY());
+        bodyScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+            if (!suppressScrollCapture) {
+                savedScrollY = bodyScroll.getScrollY();
+            }
+        });
 
         scrollHost.addView(bodyScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -353,7 +366,101 @@ final class VoicePanelEditorController {
 
         dock.addView(footer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        liveDock = dock;
+        liveResetBtn = resetBtn;
+        liveCancelBtn = cancelBtn;
+        liveSaveBtn = saveBtn;
+        liveBottomFade = bottomFade;
+        liveBodyHeightPx = maxBodyH;
         return dock;
+    }
+
+    boolean refreshInPlace(int newBodyHeightPx) {
+        if (liveDock == null || liveBody == null || liveScrollHost == null
+                || liveBodyScroll == null || liveCtx == null || liveTabs == null) {
+            return false;
+        }
+        final int curScrollY = liveBodyScroll.getScrollY();
+        savedScrollY = curScrollY;
+        suppressScrollCapture = true;
+
+        VoicePanelTheme.Palette p = VoicePanelTheme.resolvePalette(liveCtx, draft);
+        int dp = VoicePanelTheme.dp(liveCtx, 1);
+
+        GradientDrawable dockBg = new GradientDrawable();
+        dockBg.setColor(p.editorBgCol);
+        dockBg.setCornerRadius(VoicePanelTheme.dp(liveCtx, 14));
+        dockBg.setStroke(dp, p.editorStrokeCol);
+        liveDock.setBackground(dockBg);
+
+        if (liveBottomFade != null) {
+            int fadeBase = p.editorBgCol;
+            int fadeTransparent = fadeBase & 0x00FFFFFF;
+            liveBottomFade.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{fadeTransparent, fadeBase}));
+        }
+
+        for (int i = 0; i < liveTabs.length; i++) {
+            TextView tab = liveTabs[i];
+            if (tab == null) continue;
+            boolean active = (activeTab == i);
+            tab.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tab.setTextColor(active ? Color.WHITE : p.fgCol);
+            tab.setBackground(VoicePanelTheme.makeRipplePill(
+                    liveCtx,
+                    active ? p.accentFill : p.editorCardCol,
+                    active ? p.accentFill : p.editorStrokeCol,
+                    1, 10, p.rippleCol));
+        }
+
+        if (liveResetBtn != null) {
+            liveResetBtn.setTextColor(p.fgCol);
+            liveResetBtn.setBackground(VoicePanelTheme.makeRipplePill(
+                    liveCtx, p.editorCardCol, p.editorStrokeCol, 1, 10, p.rippleCol));
+        }
+        if (liveCancelBtn != null) {
+            liveCancelBtn.setTextColor(p.fgCol);
+            liveCancelBtn.setBackground(VoicePanelTheme.makeRipplePill(
+                    liveCtx, p.editorCardCol, p.editorStrokeCol, 1, 10, p.rippleCol));
+        }
+        if (liveSaveBtn != null) {
+            liveSaveBtn.setTextColor(Color.WHITE);
+            liveSaveBtn.setBackground(VoicePanelTheme.makeRipplePill(
+                    liveCtx, p.accentFill, p.accentFill, 1, 10, p.rippleCol));
+        }
+
+        int targetBodyH = newBodyHeightPx > 0
+                ? newBodyHeightPx
+                : VoicePanelTheme.dp(liveCtx, pickerMode != PICKER_NONE ? 232 : 226);
+        if (targetBodyH != liveBodyHeightPx) {
+            ViewGroup.LayoutParams slp = liveScrollHost.getLayoutParams();
+            if (slp != null) {
+                slp.height = targetBodyH;
+                liveScrollHost.setLayoutParams(slp);
+            }
+            liveBodyHeightPx = targetBodyH;
+        }
+
+        liveBody.removeAllViews();
+        if (activeTab == TAB_BUTTONS) {
+            buildButtonsTab(liveCtx, liveBody, p);
+        } else if (activeTab == TAB_BLOCKS) {
+            buildBlocksTab(liveCtx, liveBody, p);
+        } else {
+            buildStyleTab(liveCtx, liveBody, p);
+        }
+
+        final ScrollView scrollRef = liveBodyScroll;
+        scrollRef.scrollTo(0, curScrollY);
+        scrollRef.post(() -> {
+            if (liveBodyScroll == scrollRef) {
+                scrollRef.scrollTo(0, curScrollY);
+                savedScrollY = scrollRef.getScrollY();
+            }
+            suppressScrollCapture = false;
+        });
+        return true;
     }
 
     private void buildButtonsTab(Context ctx, LinearLayout body, VoicePanelTheme.Palette p) {
