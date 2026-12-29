@@ -110,6 +110,7 @@ public final class VoiceSettingsActivity extends Activity {
     private TextView panelPresetValueView;
     private TextView cloudSummaryView;
     private TextView modelStatusView;
+    private View quickStartCardView;
     private TextView dictStatusView;
     private TextView iosSoundsVolumeValueView;
     private ProgressBar downloadProgress;
@@ -250,6 +251,10 @@ public final class VoiceSettingsActivity extends Activity {
 
         // === SECTION 1: ГОЛОСОВОЙ ВВОД ===
         if (hasVoice) {
+            if (hasOffline) {
+                quickStartCardView = buildQuickStartCard();
+                root.addView(quickStartCardView);
+            }
             root.addView(makeGroupLabel("Голосовой ввод"));
             LinearLayout voiceCard = makeGroupCard();
 
@@ -1304,7 +1309,90 @@ public final class VoiceSettingsActivity extends Activity {
         }, "gboard-tinylid-dl").start();
     }
 
+    private View buildQuickStartCard() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+
+        wrap.addView(makeGroupLabel("Быстрый старт"));
+        LinearLayout card = makeGroupCard();
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        TextView desc = new TextView(this);
+        desc.setText("Выберите готовый вариант в одно нажатие — нужные файлы скачаются автоматически:");
+        desc.setTextColor(colorTextSecondary);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        desc.setPadding(0, 0, 0, dp(10));
+        body.addView(desc);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        if (VoiceFeatures.hasTinyAsrEngine(this)) {
+            Button tinyQuick = makePillButton("Лёгкий · ~42 МБ\nTinyASR (RU/EN/UK)", true);
+            tinyQuick.setAllCaps(false);
+            tinyQuick.setSingleLine(false);
+            tinyQuick.setMaxLines(2);
+            tinyQuick.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            tinyQuick.setOnClickListener(v -> {
+                if (isDownloading) return;
+                VoiceSettings.setProvider(this, VoiceSettings.PROVIDER_TINYASR);
+                VoiceSettings.setTinyAsrPack(this, VoiceSettings.TINYASR_PACK_DEFAULT);
+                VoiceSettings.setTinyAsrLanguage(this, VoiceSettings.TINYASR_LANG_AUTO_VOICE);
+                VoiceSettings.setDictationMode(this, VoiceSettings.DICTATION_MODE_STREAM);
+                VoiceSettings.setInsertTarget(this, VoiceSettings.INSERT_TARGET_EDITOR);
+                refreshProviderLabel();
+                refreshOfflineControlsVisibility();
+                refreshVariantLabel();
+                refreshTinyLangVisibilityAndLabel();
+                refreshModeLabel();
+                refreshInsertTargetLabel();
+                refreshModelStatus();
+                onDownloadClicked();
+            });
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(52), 1f);
+            if (VoiceFeatures.hasGigaAmEngine(this)) tlp.rightMargin = dp(8);
+            btnRow.addView(tinyQuick, tlp);
+        }
+
+        if (VoiceFeatures.hasGigaAmEngine(this)) {
+            Button gigaQuick = makePillButton("Точный RU · ~255 МБ\nGigaAM (офлайн)", !VoiceFeatures.hasTinyAsrEngine(this));
+            gigaQuick.setAllCaps(false);
+            gigaQuick.setSingleLine(false);
+            gigaQuick.setMaxLines(2);
+            gigaQuick.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            gigaQuick.setOnClickListener(v -> {
+                if (isDownloading) return;
+                VoiceSettings.setProvider(this, VoiceSettings.PROVIDER_GIGAAM_DEV);
+                VoiceSettings.setModelVariant(this, VoiceSettings.VARIANT_DEFAULT);
+                VoiceSettings.setDictationMode(this, VoiceSettings.DICTATION_MODE_STREAM);
+                VoiceSettings.setInsertTarget(this, VoiceSettings.INSERT_TARGET_EDITOR);
+                refreshProviderLabel();
+                refreshOfflineControlsVisibility();
+                refreshVariantLabel();
+                refreshMultiLangVisibilityAndLabel();
+                refreshModeLabel();
+                refreshInsertTargetLabel();
+                refreshModelStatus();
+                onDownloadClicked();
+            });
+            btnRow.addView(gigaQuick, new LinearLayout.LayoutParams(0, dp(52), 1f));
+        }
+
+        body.addView(btnRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        card.addView(body);
+        wrap.addView(card);
+        return wrap;
+    }
+
     private void refreshModelStatus() {
+        if (quickStartCardView != null) {
+            boolean anyOfflineReady = (VoiceFeatures.hasTinyAsrEngine(this) && TinyAsrModelManager.isActiveModelReady(this))
+                    || (VoiceFeatures.hasGigaAmEngine(this) && VoiceModelManager.resolveActiveModelFile(this) != null);
+            quickStartCardView.setVisibility(anyOfflineReady ? View.GONE : View.VISIBLE);
+        }
         if (modelStatusView == null) return;
         if (isDownloading) {
             if (downloadBtn != null) {

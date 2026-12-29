@@ -89,6 +89,8 @@ public final class VoiceDictationOverlay {
     private static int sLiveScreenW = 0;
     private static int sLiveBottomInset = 0;
     private static boolean sLiveLandscapeSplit = false;
+    private static Runnable sUndoExpireRunnable = null;
+    private static boolean sUndoBannerActive = false;
 
     private VoiceDictationOverlay() {}
 
@@ -136,7 +138,13 @@ public final class VoiceDictationOverlay {
                 sPaused = VoiceRuntime.isPaused();
                 sElapsedMs = VoiceRuntime.getElapsedMs();
                 sTranscriptText = "";
-                sStatusText = !directEditorInsert ? "Слушаю…" : "Говорите…";
+                clearUndoBannerState();
+                if (!VoiceSettings.isPanelHintSeen(ims)) {
+                    sStatusText = "Совет: тяните ручку для размера \u00b7 \u270e — редактор";
+                    VoiceSettings.setPanelHintSeen(ims, true);
+                } else {
+                    sStatusText = !directEditorInsert ? "Слушаю…" : "Говорите…";
+                }
                 sEditMode = false;
                 sEditorController = null;
                 renderDynamicModal(ims, VoiceSettings.getPanelConfig(ims));
@@ -397,8 +405,11 @@ public final class VoiceDictationOverlay {
         sLiveBottomInset = bottomInset;
         sLiveLandscapeSplit = landscapeSplit;
 
+        int targetMinHeightPx = (!sEditMode && !landscapeSplit && cfg.matchKeyboardHeight)
+                ? findKeyboardHeightInHost(ims, host, dm.heightPixels)
+                : 0;
         View panelCard = buildPanelCard(ims, cfg, p, dim, sEditMode,
-                sEditMode ? 0 : bottomInset, landscapeSplit);
+                sEditMode ? 0 : bottomInset, landscapeSplit, targetMinHeightPx);
         sLivePanelCard = panelCard;
 
         if (sEditMode) {
@@ -755,7 +766,8 @@ public final class VoiceDictationOverlay {
             VoicePanelTheme.Dimensions dim,
             boolean editPreview,
             int internalBottomInset,
-            boolean landscapeSplit) {
+            boolean landscapeSplit,
+            int targetMinHeightPx) {
         String provider = VoiceSettings.getProvider(ims);
         String engineName = formatProviderShort(ims, provider);
         boolean narrow = cfg.isOneHand() || cfg.effectiveWidthPercent() <= 86;
@@ -763,6 +775,9 @@ public final class VoiceDictationOverlay {
         FrameLayout cardShell = new FrameLayout(ims);
         cardShell.setClickable(true);
         cardShell.setFocusable(false);
+        if (targetMinHeightPx > 0) {
+            cardShell.setMinimumHeight(targetMinHeightPx);
+        }
         cardShell.setBackground(VoicePanelTheme.makePanelBackground(ims, p,
                 landscapeSplit || cfg.isOneHand() || cfg.bottomOffsetDp > 0 || cfg.effectiveWidthPercent() < 99));
         cardShell.setClipToOutline(true);
@@ -784,6 +799,9 @@ public final class VoiceDictationOverlay {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setClickable(true);
         root.setFocusable(false);
+        if (targetMinHeightPx > 0) {
+            root.setMinimumHeight(targetMinHeightPx);
+        }
         applyPanelInnerPadding(ims, root, cfg, p, dim, internalBottomInset, landscapeSplit);
         sLivePanelInner = root;
 
@@ -1070,8 +1088,9 @@ public final class VoiceDictationOverlay {
         LinearLayout center = new LinearLayout(ims);
         center.setOrientation(LinearLayout.VERTICAL);
         center.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams centerLp = targetMinHeightPx > 0
+                ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         centerLp.topMargin = dp(ims, dim.centerTopGap);
         centerLp.bottomMargin = dp(ims, dim.centerBottomGap);
 
@@ -1469,15 +1488,18 @@ public final class VoiceDictationOverlay {
                     && sEditorController.getSelectedRow() == rowIndex
                     && sEditorController.getSelectedIndex() == idx;
 
+            boolean useIcon = shouldUseActionIcon(cfg, actionId, narrow, totalSlots);
             View btn = buildActionButton(
                     ims, cfg, actionId, meta, effCornerDp, textSp, p, isSelected, editPreview, narrow,
-                    ultraTight, rowIndex, idx, engineSwitcher, langSwitcher);
+                    ultraTight, useIcon, rowIndex, idx, engineSwitcher, langSwitcher);
 
             boolean useFixedCompact = meta.compactIcon && totalSlots <= 4;
             int compactW = narrow ? (rowIndex == 0 ? 40 : 46) : (rowIndex == 0 ? 46 : 52);
             float weight;
             if (meta.compactIcon) {
                 weight = 0.72f;
+            } else if (useIcon) {
+                weight = 0.85f;
             } else if (btn instanceof TextView) {
                 CharSequence cs = ((TextView) btn).getText();
                 weight = VoicePanelConfig.computeActionButtonWeight(
@@ -1518,6 +1540,56 @@ public final class VoiceDictationOverlay {
         return row;
     }
 
+    private static View createActionIconView(Context ctx, String actionId, int fg) {
+        if (VoicePanelConfig.ACTION_NEWLINE.equals(actionId)) return new VoicePanelTheme.EnterIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_BACKSPACE_WORD.equals(actionId)) return new VoicePanelTheme.BackspaceIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_COPY.equals(actionId)) return new VoicePanelTheme.CopyIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_PASTE.equals(actionId)) return new VoicePanelTheme.PasteIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_CLEAR.equals(actionId)) return new VoicePanelTheme.EraserIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_CLEAR_ALL.equals(actionId)) return new VoicePanelTheme.ClearIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_SELECT.equals(actionId)) return new VoicePanelTheme.SelectAllIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_SEND.equals(actionId)) return new VoicePanelTheme.SendIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_SETTINGS.equals(actionId)) return new VoicePanelTheme.SettingsGearIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_CANCEL.equals(actionId)) return new VoicePanelTheme.CloseIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_DONE.equals(actionId)) return new VoicePanelTheme.CheckIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_LANGUAGE.equals(actionId)) return new VoicePanelTheme.GlobeIconView(ctx, fg);
+        if (VoicePanelConfig.ACTION_ENGINE.equals(actionId)) return new VoicePanelTheme.EngineIconView(ctx, fg);
+        return null;
+    }
+
+    private static boolean shouldUseActionIcon(
+            VoicePanelConfig cfg, String actionId, boolean narrow, int totalSlots) {
+        if (VoicePanelConfig.ACTION_NEWLINE.equals(actionId)
+                || VoicePanelConfig.ACTION_BACKSPACE_WORD.equals(actionId)) {
+            return true;
+        }
+        String style = cfg != null ? cfg.buttonLabelStyle : VoicePanelConfig.BUTTON_STYLE_AUTO;
+        if (VoicePanelConfig.BUTTON_STYLE_ICONS.equals(style)) {
+            return VoicePanelConfig.ACTION_COPY.equals(actionId)
+                    || VoicePanelConfig.ACTION_PASTE.equals(actionId)
+                    || VoicePanelConfig.ACTION_CLEAR.equals(actionId)
+                    || VoicePanelConfig.ACTION_CLEAR_ALL.equals(actionId)
+                    || VoicePanelConfig.ACTION_SELECT.equals(actionId)
+                    || VoicePanelConfig.ACTION_SEND.equals(actionId)
+                    || VoicePanelConfig.ACTION_SETTINGS.equals(actionId)
+                    || VoicePanelConfig.ACTION_CANCEL.equals(actionId)
+                    || VoicePanelConfig.ACTION_DONE.equals(actionId)
+                    || VoicePanelConfig.ACTION_LANGUAGE.equals(actionId)
+                    || VoicePanelConfig.ACTION_ENGINE.equals(actionId);
+        }
+        if (VoicePanelConfig.BUTTON_STYLE_AUTO.equals(style) && narrow && totalSlots >= 5) {
+            return VoicePanelConfig.ACTION_COPY.equals(actionId)
+                    || VoicePanelConfig.ACTION_PASTE.equals(actionId)
+                    || VoicePanelConfig.ACTION_CLEAR.equals(actionId)
+                    || VoicePanelConfig.ACTION_CLEAR_ALL.equals(actionId)
+                    || VoicePanelConfig.ACTION_SELECT.equals(actionId)
+                    || VoicePanelConfig.ACTION_SEND.equals(actionId)
+                    || VoicePanelConfig.ACTION_SETTINGS.equals(actionId)
+                    || VoicePanelConfig.ACTION_CANCEL.equals(actionId);
+        }
+        return false;
+    }
+
     private static View buildActionButton(
             InputMethodService ims,
             VoicePanelConfig cfg,
@@ -1530,6 +1602,7 @@ public final class VoiceDictationOverlay {
             boolean editPreview,
             boolean narrow,
             boolean ultraTight,
+            boolean useIcon,
             int rowIndex,
             int idx,
             HorizontalScrollView engineSwitcher,
@@ -1541,19 +1614,15 @@ public final class VoiceDictationOverlay {
         int fg = primary ? Color.WHITE : p.fgCol;
 
         View view;
-        if (VoicePanelConfig.ACTION_NEWLINE.equals(actionId)) {
+        View iconView = useIcon ? createActionIconView(ims, actionId, fg) : null;
+        if (iconView != null) {
             FrameLayout box = new FrameLayout(ims);
             box.setContentDescription(meta.label);
             box.setBackground(VoicePanelTheme.makeRipplePill(ims, fill, stroke, strokeDp, cornerDp, p.rippleCol));
-            box.addView(new VoicePanelTheme.EnterIconView(ims, fg),
-                    new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            view = box;
-        } else if (VoicePanelConfig.ACTION_BACKSPACE_WORD.equals(actionId)) {
-            FrameLayout box = new FrameLayout(ims);
-            box.setContentDescription(meta.label);
-            box.setBackground(VoicePanelTheme.makeRipplePill(ims, fill, stroke, strokeDp, cornerDp, p.rippleCol));
-            box.addView(new VoicePanelTheme.BackspaceIconView(ims, fg),
-                    new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            int pad = meta.compactIcon ? 0 : dp(ims, 6);
+            box.setPadding(pad, pad, pad, pad);
+            box.addView(iconView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             view = box;
         } else {
             TextView tv = new TextView(ims);
@@ -1866,7 +1935,13 @@ public final class VoiceDictationOverlay {
     private static String formatProviderShort(Context ctx, String provider) {
         if (VoiceSettings.PROVIDER_TINYASR.equals(provider)) {
             String lang = VoiceSettings.getTinyAsrLanguage(ctx);
-            if (VoiceSettings.TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(lang)) return "TinyASR \u00b7 Авто";
+            if (VoiceSettings.TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(lang)) {
+                String detected = VoiceRuntime.getDetectedTinyAsrLang();
+                if (detected != null && !detected.isEmpty()) {
+                    return "TinyASR \u00b7 Авто (" + detected.toUpperCase(java.util.Locale.US) + ")";
+                }
+                return "TinyASR \u00b7 Авто";
+            }
             if (VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(lang)) return "TinyASR \u00b7 Раскл.";
             return "TinyASR \u00b7 " + lang.toUpperCase(java.util.Locale.US);
         } else if (VoiceSettings.PROVIDER_ELEVENLABS.equals(provider)) {
@@ -1972,14 +2047,16 @@ public final class VoiceDictationOverlay {
             preview.setTag(TAG_PREVIEW);
             preview.setText("");
             preview.setTextColor(textPrimary);
-            preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            preview.setGravity(Gravity.START | Gravity.TOP);
-            preview.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
+            preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            preview.setSingleLine(true);
+            preview.setEllipsize(TextUtils.TruncateAt.START);
+            preview.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            preview.setPadding(dp(ims, 10), 0, dp(ims, 10), 0);
             previewScroll.addView(preview, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
             LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(ims, 44));
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(ims, 28));
             previewLp.topMargin = dp(ims, 6);
             card.addView(previewScroll, previewLp);
         }
@@ -2114,6 +2191,7 @@ public final class VoiceDictationOverlay {
                 } else if (!sEditMode) {
                     View status = modal.findViewWithTag(TAG_STATUS);
                     if (status instanceof TextView && !sTranscriptText.isEmpty()) {
+                        clearUndoBannerVisual(ims, (TextView) status);
                         sStatusText = sTranscriptText;
                         ((TextView) status).setText(sTranscriptText);
                     }
@@ -2151,6 +2229,73 @@ public final class VoiceDictationOverlay {
         });
     }
 
+    private static void clearUndoBannerState() {
+        sUndoBannerActive = false;
+        if (sUndoExpireRunnable != null) {
+            MAIN.removeCallbacks(sUndoExpireRunnable);
+            sUndoExpireRunnable = null;
+        }
+    }
+
+    private static void clearUndoBannerVisual(InputMethodService ims, TextView statusTv) {
+        if (!sUndoBannerActive && !statusTv.isClickable()) return;
+        clearUndoBannerState();
+        VoicePanelConfig cfg = VoiceSettings.getPanelConfig(ims);
+        VoicePanelTheme.Palette p = VoicePanelTheme.resolvePalette(ims, cfg);
+        statusTv.setClickable(false);
+        statusTv.setOnClickListener(null);
+        statusTv.setTypeface(Typeface.DEFAULT);
+        statusTv.setTextColor(sDirectEditorInsert ? p.fgCol : p.subCol);
+    }
+
+    public static void showUndoStatus(InputMethodService ims, String message) {
+        if (ims == null) return;
+        MAIN.post(() -> {
+            try {
+                View modal = findModal(ims);
+                if (modal == null || sEditMode) return;
+                View status = modal.findViewWithTag(TAG_STATUS);
+                if (!(status instanceof TextView)) return;
+                TextView statusTv = (TextView) status;
+                clearUndoBannerState();
+                VoicePanelConfig cfg = VoiceSettings.getPanelConfig(ims);
+                VoicePanelTheme.Palette p = VoicePanelTheme.resolvePalette(ims, cfg);
+                String undoText = message + " \u00b7 Вернуть \u21a9";
+                sStatusText = undoText;
+                sUndoBannerActive = true;
+                statusTv.setText(undoText);
+                statusTv.setTextColor(p.accentFill);
+                statusTv.setTypeface(Typeface.DEFAULT_BOLD);
+                statusTv.setClickable(true);
+                statusTv.setOnClickListener(v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    clearUndoBannerVisual(ims, statusTv);
+                    VoiceRuntime.undoLastClearFromOverlay();
+                });
+                Runnable expire = () -> {
+                    sUndoExpireRunnable = null;
+                    if (!sUndoBannerActive) return;
+                    sUndoBannerActive = false;
+                    try {
+                        View m = findModal(ims);
+                        if (m == null || sEditMode) return;
+                        View st = m.findViewWithTag(TAG_STATUS);
+                        if (st instanceof TextView) {
+                            TextView tv = (TextView) st;
+                            tv.setClickable(false);
+                            tv.setOnClickListener(null);
+                            tv.setTypeface(Typeface.DEFAULT);
+                            tv.setTextColor(sDirectEditorInsert ? p.fgCol : p.subCol);
+                            tv.setText(sPaused ? "На паузе" : (sDirectEditorInsert ? "Говорите…" : "Слушаю…"));
+                        }
+                    } catch (Throwable ignored) {}
+                };
+                sUndoExpireRunnable = expire;
+                MAIN.postDelayed(expire, 5000L);
+            } catch (Throwable ignored) {}
+        });
+    }
+
     public static void setStatus(InputMethodService ims, String text) {
         if (ims == null) return;
         MAIN.post(() -> {
@@ -2160,7 +2305,10 @@ public final class VoiceDictationOverlay {
                 if (modal == null) return;
                 if (!sEditMode) {
                     View status = modal.findViewWithTag(TAG_STATUS);
-                    if (status instanceof TextView) ((TextView) status).setText(text);
+                    if (status instanceof TextView) {
+                        clearUndoBannerVisual(ims, (TextView) status);
+                        ((TextView) status).setText(text);
+                    }
                 }
                 if (text != null && text.startsWith("Распознаю")) {
                     View pttHint = modal.findViewWithTag(TAG_PTT_HINT);
@@ -2419,6 +2567,15 @@ public final class VoiceDictationOverlay {
             }
         }
         return -1;
+    }
+
+    private static int findKeyboardHeightInHost(InputMethodService ims, FrameLayout host, int screenH) {
+        if (host == null || host.getHeight() <= 0) return dp(ims, 290);
+        int top = findKeyboardTopInHost(ims, host);
+        int rawH = Math.max(0, host.getHeight() - top - host.getPaddingBottom());
+        int minH = dp(ims, 180);
+        int maxH = Math.max(minH, Math.round(screenH * 0.55f));
+        return Math.max(minH, Math.min(maxH, rawH));
     }
 
     private static int findKeyboardTopInHost(InputMethodService ims, FrameLayout host) {

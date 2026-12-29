@@ -56,6 +56,7 @@ public final class VoiceSettings {
     public static final String KEY_IOS_SOUNDS_VOLUME = "ios_sounds_volume";
     public static final String KEY_MIC_SENSITIVITY = "mic_sensitivity";
     public static final String KEY_PANEL_CONFIG = "dictation_panel_config_json";
+    public static final String KEY_PANEL_HINT_SEEN = "dictation_panel_hint_seen";
     private static final int MAX_HISTORY_ENTRIES = 100;
 
     public static final class HistoryEntry {
@@ -372,6 +373,15 @@ public final class VoiceSettings {
     public static void resetPanelConfig(Context ctx) {
         if (ctx == null) return;
         prefs(ctx).edit().remove(KEY_PANEL_CONFIG).apply();
+    }
+
+    public static boolean isPanelHintSeen(Context ctx) {
+        return ctx != null && prefs(ctx).getBoolean(KEY_PANEL_HINT_SEEN, false);
+    }
+
+    public static void setPanelHintSeen(Context ctx, boolean seen) {
+        if (ctx == null) return;
+        prefs(ctx).edit().putBoolean(KEY_PANEL_HINT_SEEN, seen).apply();
     }
 
     public static boolean isInterceptEnabled(Context ctx) {

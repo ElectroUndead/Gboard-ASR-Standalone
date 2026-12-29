@@ -120,6 +120,15 @@ public final class VoicePanelConfig {
             SURFACE_CARD, SURFACE_GLASS, SURFACE_CAPSULE
     };
 
+    // Action button label style
+    public static final String BUTTON_STYLE_AUTO = "auto";
+    public static final String BUTTON_STYLE_TEXT = "text";
+    public static final String BUTTON_STYLE_ICONS = "icons";
+
+    public static final String[] BUTTON_STYLE_IDS = {
+            BUTTON_STYLE_AUTO, BUTTON_STYLE_TEXT, BUTTON_STYLE_ICONS
+    };
+
     // Accent colors
     public static final String ACCENT_THEME = "theme";
     public static final String ACCENT_RED = "red";
@@ -195,6 +204,8 @@ public final class VoicePanelConfig {
     public String indicatorStyle = INDICATOR_CAPSULE;
     public String surfaceStyle = SURFACE_CARD;
     public String accentColor = ACCENT_THEME;
+    public String buttonLabelStyle = BUTTON_STYLE_AUTO;
+    public boolean matchKeyboardHeight = false;
     public final List<String> row1 = new ArrayList<>();
     public final List<String> row2 = new ArrayList<>();
 
@@ -232,6 +243,8 @@ public final class VoicePanelConfig {
             indicatorStyle = INDICATOR_AURORA;
             surfaceStyle = SURFACE_CAPSULE;
             accentColor = ACCENT_THEME;
+            buttonLabelStyle = BUTTON_STYLE_AUTO;
+            matchKeyboardHeight = false;
             row2.addAll(Arrays.asList(ACTION_CANCEL, ACTION_DONE));
         } else if (PRESET_EDITOR.equals(id)) {
             presetId = PRESET_EDITOR;
@@ -250,6 +263,8 @@ public final class VoicePanelConfig {
             indicatorStyle = INDICATOR_MINIMAL;
             surfaceStyle = SURFACE_CARD;
             accentColor = ACCENT_BLUE;
+            buttonLabelStyle = BUTTON_STYLE_AUTO;
+            matchKeyboardHeight = false;
             row1.addAll(Arrays.asList(
                     ACTION_SELECT, ACTION_COPY, ACTION_PASTE, ACTION_CLEAR, ACTION_PUNCTUATION));
             row2.addAll(Arrays.asList(
@@ -271,6 +286,8 @@ public final class VoicePanelConfig {
             indicatorStyle = INDICATOR_CAPSULE;
             surfaceStyle = SURFACE_GLASS;
             accentColor = ACCENT_EMERALD;
+            buttonLabelStyle = BUTTON_STYLE_AUTO;
+            matchKeyboardHeight = false;
             row1.addAll(Arrays.asList(ACTION_PASTE, ACTION_CLEAR, ACTION_NEWLINE, ACTION_SEND));
             row2.addAll(Arrays.asList(ACTION_BACKSPACE_WORD, ACTION_DONE));
         } else {
@@ -290,6 +307,8 @@ public final class VoicePanelConfig {
             indicatorStyle = INDICATOR_CAPSULE;
             surfaceStyle = SURFACE_CARD;
             accentColor = ACCENT_THEME;
+            buttonLabelStyle = BUTTON_STYLE_AUTO;
+            matchKeyboardHeight = false;
             row1.addAll(Arrays.asList(ACTION_SELECT, ACTION_COPY, ACTION_CLEAR, ACTION_NEWLINE));
             row2.addAll(Arrays.asList(ACTION_CANCEL, ACTION_BACKSPACE_WORD, ACTION_DONE));
         }
@@ -313,6 +332,8 @@ public final class VoicePanelConfig {
         c.indicatorStyle = this.indicatorStyle;
         c.surfaceStyle = this.surfaceStyle;
         c.accentColor = this.accentColor;
+        c.buttonLabelStyle = this.buttonLabelStyle;
+        c.matchKeyboardHeight = this.matchKeyboardHeight;
         c.row1.clear();
         c.row1.addAll(this.row1);
         c.row2.clear();
@@ -465,6 +486,8 @@ public final class VoicePanelConfig {
             obj.put("indicator", indicatorStyle);
             obj.put("surface", surfaceStyle);
             obj.put("accent", accentColor);
+            obj.put("btnStyle", buttonLabelStyle);
+            obj.put("matchKbdH", matchKeyboardHeight);
             obj.put("row1", new JSONArray(row1));
             obj.put("row2", new JSONArray(row2));
             return obj.toString();
@@ -523,6 +546,12 @@ public final class VoicePanelConfig {
             }
             if (obj.has("accent")) {
                 cfg.accentColor = normalizeEnum(obj.optString("accent", ACCENT_THEME), ACCENT_IDS, ACCENT_THEME);
+            }
+            if (obj.has("btnStyle")) {
+                cfg.buttonLabelStyle = normalizeEnum(obj.optString("btnStyle", BUTTON_STYLE_AUTO), BUTTON_STYLE_IDS, BUTTON_STYLE_AUTO);
+            }
+            if (obj.has("matchKbdH")) {
+                cfg.matchKeyboardHeight = obj.optBoolean("matchKbdH", false);
             }
             if (obj.has("row1")) {
                 cfg.row1.clear();
@@ -637,6 +666,12 @@ public final class VoicePanelConfig {
         return "Карточка";
     }
 
+    public static String getButtonStyleLabel(String style) {
+        if (BUTTON_STYLE_TEXT.equals(style)) return "Текст";
+        if (BUTTON_STYLE_ICONS.equals(style)) return "Иконки";
+        return "Авто";
+    }
+
     public static String getAccentLabel(String accentColor) {
         if (ACCENT_RED.equals(accentColor)) return "Красный";
         if (ACCENT_BLUE.equals(accentColor)) return "Синий";
@@ -665,6 +700,7 @@ public final class VoicePanelConfig {
                 && showWaveform == that.showWaveform
                 && showTimer == that.showTimer
                 && showToolsRow == that.showToolsRow
+                && matchKeyboardHeight == that.matchKeyboardHeight
                 && Objects.equals(presetId, that.presetId)
                 && Objects.equals(heightPreset, that.heightPreset)
                 && Objects.equals(handMode, that.handMode)
@@ -673,6 +709,7 @@ public final class VoicePanelConfig {
                 && Objects.equals(indicatorStyle, that.indicatorStyle)
                 && Objects.equals(surfaceStyle, that.surfaceStyle)
                 && Objects.equals(accentColor, that.accentColor)
+                && Objects.equals(buttonLabelStyle, that.buttonLabelStyle)
                 && Objects.equals(row1, that.row1)
                 && Objects.equals(row2, that.row2);
     }
@@ -682,6 +719,7 @@ public final class VoicePanelConfig {
         return Objects.hash(
                 presetId, heightPreset, handMode, widthPercent, heightScale, bottomOffsetDp,
                 showTopBar, showStatus, showWaveform, showTimer,
-                showToolsRow, pausePosition, pauseSize, indicatorStyle, surfaceStyle, accentColor, row1, row2);
+                showToolsRow, matchKeyboardHeight, pausePosition, pauseSize, indicatorStyle,
+                surfaceStyle, accentColor, buttonLabelStyle, row1, row2);
     }
 }

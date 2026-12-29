@@ -273,4 +273,26 @@ public class VoicePanelConfigTest {
         assertEquals("Кромка", VoicePanelConfig.getIndicatorLabel(VoicePanelConfig.INDICATOR_AURORA));
         assertEquals("Кнопка", VoicePanelConfig.getIndicatorLabel(VoicePanelConfig.INDICATOR_BUTTON));
     }
+
+    @Test
+    public void buttonLabelStyleAndMatchKeyboardHeightRoundTripSafely() {
+        VoicePanelConfig cfg = VoicePanelConfig.defaultConfig();
+        assertEquals(VoicePanelConfig.BUTTON_STYLE_AUTO, cfg.buttonLabelStyle);
+        assertFalse(cfg.matchKeyboardHeight);
+
+        cfg.buttonLabelStyle = VoicePanelConfig.BUTTON_STYLE_ICONS;
+        cfg.matchKeyboardHeight = true;
+        VoicePanelConfig copy = cfg.copy();
+        assertEquals(cfg, copy);
+        VoicePanelConfig restored = VoicePanelConfig.fromJson(cfg.toJson());
+        assertEquals(VoicePanelConfig.BUTTON_STYLE_ICONS, restored.buttonLabelStyle);
+        assertTrue(restored.matchKeyboardHeight);
+        assertEquals("Авто", VoicePanelConfig.getButtonStyleLabel(VoicePanelConfig.BUTTON_STYLE_AUTO));
+        assertEquals("Текст", VoicePanelConfig.getButtonStyleLabel(VoicePanelConfig.BUTTON_STYLE_TEXT));
+        assertEquals("Иконки", VoicePanelConfig.getButtonStyleLabel(VoicePanelConfig.BUTTON_STYLE_ICONS));
+
+        VoicePanelConfig bad = VoicePanelConfig.fromJson("{\"btnStyle\":\"emoji_only\",\"matchKbdH\":true}");
+        assertEquals(VoicePanelConfig.BUTTON_STYLE_AUTO, bad.buttonLabelStyle);
+        assertTrue(bad.matchKeyboardHeight);
+    }
 }

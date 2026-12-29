@@ -674,6 +674,343 @@ final class VoicePanelTheme {
         }
     }
 
+    static Paint makeActionStrokePaint(Context ctx, int color, float dpWidth) {
+        float d = ctx.getResources().getDisplayMetrics().density;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(color);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1.8f, dpWidth * d));
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        return p;
+    }
+
+    static final class CopyIconView extends View {
+        private final Paint paint;
+        private final RectF rect = new RectF();
+        private final float d;
+
+        CopyIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint = makeActionStrokePaint(ctx, color, 1.7f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float s = Math.min(1f, Math.min(w, h) / (26f * d));
+            float cx = w / 2f, cy = h / 2f;
+            float rw = 9.5f * d * s, rh = 11.5f * d * s, off = 2.6f * d * s, cr = 2.2f * d * s;
+            paint.setStrokeWidth(Math.max(1.5f, 1.7f * d * Math.max(0.75f, s)));
+            rect.set(cx - rw / 2f - off, cy - rh / 2f - off, cx + rw / 2f - off, cy + rh / 2f - off);
+            canvas.drawRoundRect(rect, cr, cr, paint);
+            rect.set(cx - rw / 2f + off, cy - rh / 2f + off, cx + rw / 2f + off, cy + rh / 2f + off);
+            canvas.drawRoundRect(rect, cr, cr, paint);
+        }
+    }
+
+    static final class PasteIconView extends View {
+        private final Paint paint;
+        private final RectF rect = new RectF();
+        private final float d;
+
+        PasteIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint = makeActionStrokePaint(ctx, color, 1.7f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float s = Math.min(1f, Math.min(w, h) / (26f * d));
+            float cx = w / 2f, cy = h / 2f;
+            float rw = 11.5f * d * s, rh = 13f * d * s, cr = 2.2f * d * s;
+            paint.setStrokeWidth(Math.max(1.5f, 1.7f * d * Math.max(0.75f, s)));
+            rect.set(cx - rw / 2f, cy - rh / 2f + 1.2f * d * s, cx + rw / 2f, cy + rh / 2f + 1.2f * d * s);
+            canvas.drawRoundRect(rect, cr, cr, paint);
+            rect.set(cx - 3.3f * d * s, cy - rh / 2f - 1.2f * d * s, cx + 3.3f * d * s, cy - rh / 2f + 2.6f * d * s);
+            canvas.drawRoundRect(rect, 1.2f * d * s, 1.2f * d * s, paint);
+        }
+    }
+
+    static final class ClearIconView extends View {
+        private final Paint paint;
+        private final Path path = new Path();
+        private final float d;
+
+        ClearIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint = makeActionStrokePaint(ctx, color, 1.7f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float s = Math.min(1f, Math.min(w, h) / (26f * d));
+            float cx = w / 2f, cy = h / 2f;
+            float top = cy - 4.2f * d * s, bot = cy + 6.8f * d * s;
+            paint.setStrokeWidth(Math.max(1.5f, 1.7f * d * Math.max(0.75f, s)));
+            path.reset();
+            // Lid
+            path.moveTo(cx - 6.8f * d * s, top);
+            path.lineTo(cx + 6.8f * d * s, top);
+            path.moveTo(cx - 2.6f * d * s, top);
+            path.lineTo(cx - 2.2f * d * s, top - 2.5f * d * s);
+            path.lineTo(cx + 2.2f * d * s, top - 2.5f * d * s);
+            path.lineTo(cx + 2.6f * d * s, top);
+            // Body
+            path.moveTo(cx - 5.2f * d * s, top);
+            path.lineTo(cx - 4.4f * d * s, bot);
+            path.lineTo(cx + 4.4f * d * s, bot);
+            path.lineTo(cx + 5.2f * d * s, top);
+            // Inner ribs
+            path.moveTo(cx - 1.6f * d * s, top + 3.0f * d * s);
+            path.lineTo(cx - 1.4f * d * s, bot - 2.4f * d * s);
+            path.moveTo(cx + 1.6f * d * s, top + 3.0f * d * s);
+            path.lineTo(cx + 1.4f * d * s, bot - 2.4f * d * s);
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    static final class SelectAllIconView extends View {
+        private final Paint paint;
+        private final Path path = new Path();
+        private final float d;
+
+        SelectAllIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint = makeActionStrokePaint(ctx, color, 1.7f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float s = Math.min(1f, Math.min(w, h) / (26f * d));
+            float cx = w / 2f, cy = h / 2f;
+            float r = 6.8f * d * s, c = 3.2f * d * s;
+            paint.setStrokeWidth(Math.max(1.5f, 1.7f * d * Math.max(0.75f, s)));
+            path.reset();
+            // 4 corner brackets
+            path.moveTo(cx - r, cy - r + c); path.lineTo(cx - r, cy - r); path.lineTo(cx - r + c, cy - r);
+            path.moveTo(cx + r - c, cy - r); path.lineTo(cx + r, cy - r); path.lineTo(cx + r, cy - r + c);
+            path.moveTo(cx - r, cy + r - c); path.lineTo(cx - r, cy + r); path.lineTo(cx - r + c, cy + r);
+            path.moveTo(cx + r - c, cy + r); path.lineTo(cx + r, cy + r); path.lineTo(cx + r, cy + r - c);
+            // Inner lines representing text
+            path.moveTo(cx - 3.2f * d * s, cy - 1.8f * d * s); path.lineTo(cx + 3.2f * d * s, cy - 1.8f * d * s);
+            path.moveTo(cx - 3.2f * d * s, cy + 1.8f * d * s); path.lineTo(cx + 1.6f * d * s, cy + 1.8f * d * s);
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    static final class SendIconView extends View {
+        private final Paint paint;
+        private final Path path = new Path();
+        private final float d;
+
+        SendIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint = makeActionStrokePaint(ctx, color, 1.7f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float s = Math.min(1f, Math.min(w, h) / (26f * d));
+            float cx = w / 2f, cy = h / 2f;
+            float r = 7.0f * d * s;
+            paint.setStrokeWidth(Math.max(1.5f, 1.7f * d * Math.max(0.75f, s)));
+            path.reset();
+            path.moveTo(cx - r, cy + 1.0f * d * s);
+            path.lineTo(cx + r, cy - r * 0.85f);
+            path.lineTo(cx + 1.8f * d * s, cy + r);
+            path.lineTo(cx - 0.8f * d * s, cy + 2.2f * d * s);
+            path.close();
+            path.moveTo(cx - 0.8f * d * s, cy + 2.2f * d * s);
+            path.lineTo(cx + r, cy - r * 0.85f);
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    /** Distinct slanted eraser icon for ACTION_CLEAR ("Стереть") so it never duplicates trash can (ACTION_CLEAR_ALL). */
+    static final class EraserIconView extends View {
+        private final Paint paint;
+        private final Path path = new Path();
+        private final float d;
+
+        EraserIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint = makeActionStrokePaint(ctx, color, 1.7f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float s = Math.min(1f, Math.min(w, h) / (26f * d));
+            float cx = w / 2f, cy = h / 2f;
+            paint.setStrokeWidth(Math.max(1.5f, 1.7f * d * Math.max(0.75f, s)));
+            path.reset();
+            // Slanted eraser body
+            path.moveTo(cx - 2.4f * d * s, cy + 5.6f * d * s);
+            path.lineTo(cx - 6.8f * d * s, cy + 1.2f * d * s);
+            path.lineTo(cx + 1.4f * d * s, cy - 6.4f * d * s);
+            path.lineTo(cx + 6.4f * d * s, cy - 1.4f * d * s);
+            path.lineTo(cx - 0.6f * d * s, cy + 5.6f * d * s);
+            // Mid band divider
+            path.moveTo(cx - 3.6f * d * s, cy - 1.7f * d * s);
+            path.lineTo(cx + 1.4f * d * s, cy + 3.3f * d * s);
+            // Baseline
+            path.moveTo(cx - 5.2f * d * s, cy + 5.6f * d * s);
+            path.lineTo(cx + 6.8f * d * s, cy + 5.6f * d * s);
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    static final class SettingsGearIconView extends View {
+        private final Paint paint;
+        private final Path gearPath = new Path();
+        private final float d;
+
+        SettingsGearIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint = makeActionStrokePaint(ctx, color, 1.55f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float s = Math.min(1f, Math.min(w, h) / (26f * d));
+            float cx = w / 2f, cy = h / 2f;
+            paint.setStrokeWidth(Math.max(1.4f, 1.55f * d * Math.max(0.75f, s)));
+
+            // Connected 8-tooth cog outline (reads unambiguously as Settings, never like a sun)
+            int teeth = 8;
+            float rOuter = 7.4f * d * s;
+            float rInner = 5.4f * d * s;
+            double step = (Math.PI * 2.0) / teeth;
+            gearPath.reset();
+            for (int i = 0; i < teeth; i++) {
+                double a0 = i * step - step * 0.28;
+                double a1 = i * step - step * 0.16;
+                double a2 = i * step + step * 0.16;
+                double a3 = i * step + step * 0.28;
+                float x0 = cx + (float) Math.cos(a0) * rInner;
+                float y0 = cy + (float) Math.sin(a0) * rInner;
+                float x1 = cx + (float) Math.cos(a1) * rOuter;
+                float y1 = cy + (float) Math.sin(a1) * rOuter;
+                float x2 = cx + (float) Math.cos(a2) * rOuter;
+                float y2 = cy + (float) Math.sin(a2) * rOuter;
+                float x3 = cx + (float) Math.cos(a3) * rInner;
+                float y3 = cy + (float) Math.sin(a3) * rInner;
+                if (i == 0) gearPath.moveTo(x0, y0);
+                else gearPath.lineTo(x0, y0);
+                gearPath.lineTo(x1, y1);
+                gearPath.lineTo(x2, y2);
+                gearPath.lineTo(x3, y3);
+            }
+            gearPath.close();
+            canvas.drawPath(gearPath, paint);
+            canvas.drawCircle(cx, cy, 2.5f * d * s, paint);
+        }
+    }
+
+    static final class CheckIconView extends View {
+        private final Paint paint;
+        private final Path path = new Path();
+        private final float d;
+
+        CheckIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint = makeActionStrokePaint(ctx, color, 2.2f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float s = Math.min(1f, Math.min(w, h) / (26f * d));
+            float cx = w / 2f, cy = h / 2f;
+            paint.setStrokeWidth(Math.max(1.8f, 2.2f * d * Math.max(0.75f, s)));
+            path.reset();
+            path.moveTo(cx - 6.0f * d * s, cy + 0.5f * d * s);
+            path.lineTo(cx - 1.6f * d * s, cy + 4.8f * d * s);
+            path.lineTo(cx + 6.5f * d * s, cy - 4.4f * d * s);
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    static final class GlobeIconView extends View {
+        private final Paint paint;
+        private final RectF oval = new RectF();
+        private final float d;
+
+        GlobeIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint = makeActionStrokePaint(ctx, color, 1.6f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float s = Math.min(1f, Math.min(w, h) / (26f * d));
+            float cx = w / 2f, cy = h / 2f, r = 6.8f * d * s;
+            paint.setStrokeWidth(Math.max(1.4f, 1.6f * d * Math.max(0.75f, s)));
+            canvas.drawCircle(cx, cy, r, paint);
+            oval.set(cx - r * 0.45f, cy - r, cx + r * 0.45f, cy + r);
+            canvas.drawOval(oval, paint);
+            canvas.drawLine(cx - r, cy, cx + r, cy, paint);
+        }
+    }
+
+    static final class EngineIconView extends View {
+        private final Paint paint;
+        private final float d;
+
+        EngineIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint = makeActionStrokePaint(ctx, color, 1.9f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float s = Math.min(1f, Math.min(w, h) / (26f * d));
+            float cx = w / 2f, cy = h / 2f, gap = 4.4f * d * s;
+            paint.setStrokeWidth(Math.max(1.6f, 1.9f * d * Math.max(0.75f, s)));
+            canvas.drawLine(cx - gap, cy - 3.6f * d * s, cx - gap, cy + 3.6f * d * s, paint);
+            canvas.drawLine(cx, cy - 6.8f * d * s, cx, cy + 6.8f * d * s, paint);
+            canvas.drawLine(cx + gap, cy - 4.6f * d * s, cx + gap, cy + 4.6f * d * s, paint);
+        }
+    }
+
     static final class WaveformView extends View {
         private static final int BARS = 14;
         private final float[] levels = new float[BARS];

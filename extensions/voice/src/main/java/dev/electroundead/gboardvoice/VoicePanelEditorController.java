@@ -754,8 +754,13 @@ final class VoicePanelEditorController {
             draft.markCustom();
             callbacks.onDraftChanged();
         });
-        addToggleChip(ctx, tRow2, "Ряд инструментов", draft.showToolsRow, p, 0, () -> {
+        addToggleChip(ctx, tRow2, "Ряд инструментов", draft.showToolsRow, p, 5, () -> {
             draft.showToolsRow = !draft.showToolsRow;
+            draft.markCustom();
+            callbacks.onDraftChanged();
+        });
+        addToggleChip(ctx, tRow2, "По высоте клав.", draft.matchKeyboardHeight, p, 0, () -> {
+            draft.matchKeyboardHeight = !draft.matchKeyboardHeight;
             draft.markCustom();
             callbacks.onDraftChanged();
         });
@@ -903,6 +908,18 @@ final class VoicePanelEditorController {
                 p,
                 val -> {
                     draft.surfaceStyle = val;
+                    draft.markCustom();
+                    callbacks.onDraftChanged();
+                }));
+
+        body.addView(makeSectionLabel(ctx, "Вид кнопок", p.subCol));
+        body.addView(makeSegmentedRow(ctx,
+                VoicePanelConfig.BUTTON_STYLE_IDS,
+                new String[]{"Авто", "Текст", "Иконки"},
+                draft.buttonLabelStyle,
+                p,
+                val -> {
+                    draft.buttonLabelStyle = val;
                     draft.markCustom();
                     callbacks.onDraftChanged();
                 }));

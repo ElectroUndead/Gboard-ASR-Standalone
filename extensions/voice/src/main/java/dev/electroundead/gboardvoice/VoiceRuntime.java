@@ -73,6 +73,10 @@ public final class VoiceRuntime {
     private static volatile boolean sComposingNeedsSpace = false;
     private static volatile String sModalCommittedPrefix = "";
     private static volatile String sModalCurrentPartial = "";
+    private static volatile String sDetectedTinyAsrLang = "";
+    private static volatile String sUndoText = "";
+    private static volatile boolean sUndoModal = false;
+    private static volatile long sUndoAtMs = 0L;
     private static StreamingTranscriptBuffer sWorkerStreamBuffer; // WORKER thread only
     private static long sWorkerStreamSessionId = -1L; // WORKER thread only
     private static TinyAsrNative.LiveSession sWorkerTinySession; // WORKER thread only
@@ -426,6 +430,18 @@ public final class VoiceRuntime {
         try {
             requestPhraseBufferReset();
             if (clearAllField) {
+                String prevModal = buildModalDisplayText();
+                String prevEditor = "";
+                InputConnection ic = ims.getCurrentInputConnection();
+                if (ic != null) {
+                    try {
+                        ic.finishComposingText();
+                        ExtractedText et = ic.getExtractedText(new ExtractedTextRequest(), 0);
+                        if (et != null && et.text != null) {
+                            prevEditor = et.text.toString();
+                        }
+                    } catch (Throwable ignored) {}
+                }
                 sModalCommittedPrefix = "";
                 sModalCurrentPartial = "";
                 sDirectSync.reset();
@@ -433,22 +449,33 @@ public final class VoiceRuntime {
                 sSessionCommittedChars.set(0);
                 sComposingNeedsSpace = false;
                 VoiceDictationOverlay.updateTranscript(ims, "");
-                InputConnection ic = ims.getCurrentInputConnection();
                 if (ic != null) {
                     ic.finishComposingText();
                     ic.performContextMenuAction(android.R.id.selectAll);
                     ic.commitText("", 1);
                 }
-                VoiceDictationOverlay.setStatus(ims, "Поле очищено");
+                String saved = !prevEditor.isEmpty() ? prevEditor : prevModal;
+                if (!saved.isEmpty()) {
+                    sUndoText = saved;
+                    sUndoModal = prevEditor.isEmpty();
+                    sUndoAtMs = System.currentTimeMillis();
+                    VoiceDictationOverlay.showUndoStatus(ims, "Поле очищено");
+                } else {
+                    VoiceDictationOverlay.setStatus(ims, "Поле очищено");
+                }
                 return;
             }
             if (!sDirectEditorInsert) {
-                boolean hadModal = !buildModalDisplayText().isEmpty();
+                String prevModal = buildModalDisplayText();
+                boolean hadModal = !prevModal.isEmpty();
                 sModalCommittedPrefix = "";
                 sModalCurrentPartial = "";
                 VoiceDictationOverlay.updateTranscript(ims, "");
                 if (hadModal) {
-                    VoiceDictationOverlay.setStatus(ims, "Надиктованное удалено");
+                    sUndoText = prevModal;
+                    sUndoModal = true;
+                    sUndoAtMs = System.currentTimeMillis();
+                    VoiceDictationOverlay.showUndoStatus(ims, "Надиктованное удалено");
                     return;
                 }
             }
@@ -461,14 +488,18 @@ public final class VoiceRuntime {
             int dictated = sSessionCommittedChars.getAndSet(0);
             int totalToDelete = activeLen + dictated;
             boolean deletedAny = false;
+            String captured = "";
             ic.beginBatchEdit();
             try {
                 ic.finishComposingText();
                 CharSequence sel = ic.getSelectedText(0);
                 if (sel != null && sel.length() > 0) {
+                    captured = sel.toString();
                     ic.commitText("", 1);
                     deletedAny = true;
                 } else if (totalToDelete > 0) {
+                    CharSequence before = ic.getTextBeforeCursor(Math.min(totalToDelete, 4000), 0);
+                    if (before != null) captured = before.toString();
                     ic.deleteSurroundingText(totalToDelete, 0);
                     deletedAny = true;
                 }
@@ -477,12 +508,46 @@ public final class VoiceRuntime {
             }
             if (deletedAny) {
                 VoiceDictationOverlay.updateTranscript(ims, "");
-            }
-            if (deletedAny) {
-                VoiceDictationOverlay.setStatus(ims, "Надиктованное удалено");
+                if (!captured.isEmpty()) {
+                    sUndoText = captured;
+                    sUndoModal = false;
+                    sUndoAtMs = System.currentTimeMillis();
+                    VoiceDictationOverlay.showUndoStatus(ims, "Надиктованное удалено");
+                } else {
+                    VoiceDictationOverlay.setStatus(ims, "Надиктованное удалено");
+                }
             } else {
                 toast(ims, "Нечего стирать — удержите «Стереть» для очистки всего поля");
             }
+        } catch (Throwable ignored) {}
+    }
+
+    public static void undoLastClearFromOverlay() {
+        InputMethodService ims = sImsRef.get();
+        if (ims == null) return;
+        String text = sUndoText;
+        long ageMs = System.currentTimeMillis() - sUndoAtMs;
+        if (text == null || text.isEmpty() || ageMs > 15000L) {
+            sUndoText = "";
+            return;
+        }
+        sUndoText = "";
+        try {
+            requestPhraseBufferReset();
+            if (sUndoModal || !sDirectEditorInsert) {
+                sModalCommittedPrefix = text;
+                sModalCurrentPartial = "";
+                VoiceDictationOverlay.updateTranscript(ims, text);
+            } else {
+                InputConnection ic = ims.getCurrentInputConnection();
+                if (ic != null) {
+                    ic.finishComposingText();
+                    ic.commitText(text, 1);
+                    sSessionCommittedChars.addAndGet(text.length());
+                }
+                VoiceDictationOverlay.updateTranscript(ims, text);
+            }
+            VoiceDictationOverlay.setStatus(ims, "Текст возвращён");
         } catch (Throwable ignored) {}
     }
 
@@ -701,6 +766,7 @@ public final class VoiceRuntime {
             }
         } else if (VoiceSettings.PROVIDER_TINYASR.equals(provider)) {
             VoiceSettings.setTinyAsrLanguage(ctx, langCode);
+            sDetectedTinyAsrLang = "";
             if (sRecording.get()) {
                 requestPhraseBufferReset();
             }
@@ -1032,6 +1098,8 @@ public final class VoiceRuntime {
         sComposingNeedsSpace = false;
         sModalCommittedPrefix = "";
         sModalCurrentPartial = "";
+        sDetectedTinyAsrLang = "";
+        sUndoText = "";
 
         final long sessionId = sSessionSeq.incrementAndGet();
         sRecordStartedAt = System.currentTimeMillis();
@@ -1556,6 +1624,10 @@ public final class VoiceRuntime {
         return pcm;
     }
 
+    public static String getDetectedTinyAsrLang() {
+        return sDetectedTinyAsrLang;
+    }
+
     private static String detectTinyAsrVoiceLang(Context ctx, float[] pcm) {
         TinyAsrModelManager.ModelPack pack = TinyAsrModelManager.findPack(VoiceSettings.getTinyAsrPack(ctx));
         String fallback = TinyAsrModelManager.resolveEffectiveLanguage(ctx);
@@ -1569,6 +1641,13 @@ public final class VoiceRuntime {
         if (res != null && !res.lang.isEmpty()) {
             String picked = TinyAsrModelManager.matchPackLanguage(pack, res.lang);
             Log.i(TAG, "TinyLID detected lang=" + res.lang + " p=" + res.probability + " -> " + picked);
+            if (picked != null && !picked.equalsIgnoreCase(sDetectedTinyAsrLang)) {
+                sDetectedTinyAsrLang = picked;
+                InputMethodService ims = sImsRef.get();
+                if (ims != null) {
+                    VoiceDictationOverlay.refreshLiveHeader(ims);
+                }
+            }
             return picked;
         }
         return fallback;
