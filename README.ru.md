@@ -12,6 +12,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/ElectroUndead/Gboard-ASR-Standalone?style=flat-square&color=green" alt="GPL-3.0" /></a>
 </p>
 
+<p>
+  <a href="https://morphe.software/add-source?github=ElectroUndead/Gboard-ASR-Standalone&amp;name=Gboard%20ASR%20Standalone"><img src="https://img.shields.io/badge/ADD%20TO%20MORPHE-1--TAP%20INSTALL-1a73e8?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Add to Morphe — 1-Tap Install" /></a>
+</p>
+
 </div>
 
 ---
@@ -26,16 +30,16 @@
 
 ## Установка через Morphe Manager
 
-Добавьте короткую ссылку на репозиторий в **Morphe Manager** (*Источники -> «+» -> URL источника*):
+Нажмите кнопку ниже, чтобы добавить источник **Gboard ASR Standalone** в **Morphe Manager** в один клик:
+
+<p>
+  <a href="https://morphe.software/add-source?github=ElectroUndead/Gboard-ASR-Standalone&amp;name=Gboard%20ASR%20Standalone"><img src="https://img.shields.io/badge/ADD%20TO%20MORPHE-1--TAP%20INSTALL-1a73e8?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Add to Morphe — 1-Tap Install" /></a>
+</p>
+
+Или добавьте короткую ссылку на репозиторий вручную в **Morphe Manager** (*Источники -> «+» -> URL источника*):
 
 ```text
 https://github.com/ElectroUndead/Gboard-ASR-Standalone
-```
-
-Или откройте на телефоне ссылку для добавления в один клик:
-
-```text
-https://morphe.software/add-source?github=ElectroUndead/Gboard-ASR-Standalone
 ```
 
 ### Бета-канал (`dev`) по этой же ссылке

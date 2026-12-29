@@ -12,6 +12,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/ElectroUndead/Gboard-ASR-Standalone?style=flat-square&color=green" alt="GPL-3.0" /></a>
 </p>
 
+<p>
+  <a href="https://morphe.software/add-source?github=ElectroUndead/Gboard-ASR-Standalone&amp;name=Gboard%20ASR%20Standalone"><img src="https://img.shields.io/badge/ADD%20TO%20MORPHE-1--TAP%20INSTALL-1a73e8?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Add to Morphe — 1-Tap Install" /></a>
+</p>
+
 </div>
 
 ---
@@ -26,16 +30,16 @@ You can use it in three ways (no root required):
 
 ## Install via Morphe Manager
 
-Add this repository URL in **Morphe Manager** (*Sources -> "+" -> Patch source URL*):
+Tap the button below to add **Gboard ASR Standalone** to **Morphe Manager** in one tap:
+
+<p>
+  <a href="https://morphe.software/add-source?github=ElectroUndead/Gboard-ASR-Standalone&amp;name=Gboard%20ASR%20Standalone"><img src="https://img.shields.io/badge/ADD%20TO%20MORPHE-1--TAP%20INSTALL-1a73e8?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Add to Morphe — 1-Tap Install" /></a>
+</p>
+
+Or add this repository URL manually in **Morphe Manager** (*Sources -> "+" -> Patch source URL*):
 
 ```text
 https://github.com/ElectroUndead/Gboard-ASR-Standalone
-```
-
-Or open the one-click add link on Android:
-
-```text
-https://morphe.software/add-source?github=ElectroUndead/Gboard-ASR-Standalone
 ```
 
 ### Beta / Pre-release Channel (`dev`)
