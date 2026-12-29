@@ -82,6 +82,7 @@ public final class VoiceRuntime {
     private static TinyAsrNative.LiveSession sWorkerTinySession; // WORKER thread only
     private static long sWorkerTinySessionId = -1L; // WORKER thread only
     private static String sWorkerTinySessionLang = null; // WORKER thread only
+    private static String sWorkerTinySessionAsrPath = null; // WORKER thread only
 
     private VoiceRuntime() {}
 
@@ -148,15 +149,26 @@ public final class VoiceRuntime {
                 }
             });
         } else if (VoiceSettings.PROVIDER_TINYASR.equals(provider)) {
-            final File asr = TinyAsrModelManager.resolveActiveModelFile(ctx);
             final File vad = TinyAsrModelManager.resolveVadFile(ctx);
-            if (asr == null || vad == null) return;
-            if (TinyAsrNative.isModelLoaded(asr, vad, threads)) return;
+            if (vad == null) return;
+            final java.util.List<TinyAsrModelManager.ModelPack> readyPacks = TinyAsrModelManager.listReadyPacks(ctx);
+            if (readyPacks.isEmpty()) return;
+            final java.util.List<File> toPreload = new java.util.ArrayList<>(TinyAsrNative.MAX_CACHED_MODELS);
+            for (TinyAsrModelManager.ModelPack p : readyPacks) {
+                if (toPreload.size() >= TinyAsrNative.MAX_CACHED_MODELS) break;
+                File f = TinyAsrModelManager.resolvePackModelFile(ctx, p.id);
+                if (f != null && !TinyAsrNative.isModelLoaded(f, vad, threads)) {
+                    toPreload.add(f);
+                }
+            }
+            if (toPreload.isEmpty()) return;
             if (!sPreloadQueued.compareAndSet(false, true)) return;
             WORKER.execute(() -> {
                 try {
-                    if (!TinyAsrNative.isModelLoaded(asr, vad, threads)) {
-                        TinyAsrNative.preload(asr, vad, threads);
+                    for (File asr : toPreload) {
+                        if (!TinyAsrNative.isModelLoaded(asr, vad, threads)) {
+                            TinyAsrNative.preload(asr, vad, threads);
+                        }
                     }
                 } catch (Throwable t) {
                     Log.w(TAG, "TinyASR preload failed", t);
@@ -717,8 +729,8 @@ public final class VoiceRuntime {
             return out;
         }
         if (VoiceSettings.PROVIDER_TINYASR.equals(provider)) {
-            TinyAsrModelManager.ModelPack pack = TinyAsrModelManager.findPack(VoiceSettings.getTinyAsrPack(ctx));
-            String[][] out = new String[pack.languages.length + 2][3];
+            String[][] langOpts = TinyAsrModelManager.collectReadyLanguageOptions(ctx);
+            String[][] out = new String[langOpts.length + 2][3];
             out[0] = new String[]{
                     VoiceSettings.TINYASR_LANG_AUTO_VOICE,
                     "Авто·голос",
@@ -729,10 +741,10 @@ public final class VoiceRuntime {
                     "Авто·раскл.",
                     "Авто (по раскладке)"
             };
-            for (int i = 0; i < pack.languages.length; i++) {
-                String code = pack.languages[i];
-                String label = i < pack.languageLabels.length ? pack.languageLabels[i] : code;
-                out[i + 2] = new String[]{code, code.toUpperCase(), label};
+            for (int i = 0; i < langOpts.length; i++) {
+                String code = langOpts[i][0];
+                String label = langOpts[i][1];
+                out[i + 2] = new String[]{code, code.toUpperCase(java.util.Locale.US), label};
             }
             return out;
         }
@@ -1637,18 +1649,21 @@ public final class VoiceRuntime {
     }
 
     private static String detectTinyAsrVoiceLang(Context ctx, float[] pcm) {
-        TinyAsrModelManager.ModelPack pack = TinyAsrModelManager.findPack(VoiceSettings.getTinyAsrPack(ctx));
         String fallback = TinyAsrModelManager.resolveEffectiveLanguage(ctx);
         File lid = TinyAsrModelManager.resolveLidFile(ctx);
         if (lid == null || pcm == null || pcm.length < 3200) {
             return fallback;
         }
         File vad = TinyAsrModelManager.resolveVadFile(ctx);
+        String[] candidates = TinyAsrModelManager.collectLidCandidates(ctx);
         TinyAsrNative.LidResult res = TinyAsrNative.detectLanguage(
-                lid, vad, pcm, pack.languages, VoiceSettings.getThreads(ctx));
+                lid, vad, pcm, candidates, VoiceSettings.getThreads(ctx));
         if (res != null && TinyAsrModelManager.shouldAcceptLidResult(res.lang, res.probability)) {
-            String picked = TinyAsrModelManager.matchPackLanguage(pack, res.lang);
-            Log.i(TAG, "TinyLID detected lang=" + res.lang + " p=" + res.probability + " -> " + picked);
+            TinyAsrModelManager.ResolvedPackLang resolved =
+                    TinyAsrModelManager.resolveModelForLanguage(ctx, res.lang);
+            String picked = resolved.lang;
+            Log.i(TAG, "TinyLID detected lang=" + res.lang + " p=" + res.probability
+                    + " -> " + picked + " (pack=" + resolved.pack.id + ")");
             if (picked != null && !picked.equalsIgnoreCase(sDetectedTinyAsrLang)) {
                 sDetectedTinyAsrLang = picked;
                 InputMethodService ims = sImsRef.get();
@@ -1666,12 +1681,26 @@ public final class VoiceRuntime {
 
     private static TinyAsrNative.LiveSession getOrCreateTinySession(
             Context ctx, long sessionId, String exactLangOverride) {
-        String lang = (exactLangOverride != null && !exactLangOverride.isEmpty())
-                ? exactLangOverride
-                : TinyAsrModelManager.resolveEffectiveLanguage(ctx);
+        String lang;
+        if (exactLangOverride != null && !exactLangOverride.isEmpty()) {
+            lang = exactLangOverride;
+        } else if (VoiceSettings.isTinyAsrAutoVoice(ctx)
+                && sDetectedTinyAsrLang != null && !sDetectedTinyAsrLang.isEmpty()) {
+            lang = sDetectedTinyAsrLang;
+        } else {
+            lang = TinyAsrModelManager.resolveEffectiveLanguage(ctx);
+        }
+        TinyAsrModelManager.ResolvedPackLang target = TinyAsrModelManager.resolveModelForLanguage(ctx, lang);
+        File asr = target.modelFile;
+        File vad = TinyAsrModelManager.resolveVadFile(ctx);
+        if (asr == null || vad == null) {
+            throw new IllegalStateException("Модель TinyASR не скачана");
+        }
+        String asrPath = asr.getAbsolutePath();
         if (sWorkerTinySession != null
                 && sWorkerTinySessionId == sessionId
-                && lang.equalsIgnoreCase(sWorkerTinySessionLang)) {
+                && target.lang.equalsIgnoreCase(sWorkerTinySessionLang)
+                && asrPath.equals(sWorkerTinySessionAsrPath)) {
             return sWorkerTinySession;
         }
         if (sWorkerTinySession != null) {
@@ -1679,16 +1708,14 @@ public final class VoiceRuntime {
             sWorkerTinySession = null;
             sWorkerTinySessionId = -1L;
             sWorkerTinySessionLang = null;
+            sWorkerTinySessionAsrPath = null;
         }
-        File asr = TinyAsrModelManager.resolveActiveModelFile(ctx);
-        File vad = TinyAsrModelManager.resolveVadFile(ctx);
-        if (asr == null || vad == null) {
-            throw new IllegalStateException("Модель TinyASR не скачана");
-        }
-        sWorkerTinySession = TinyAsrNative.openLiveSession(asr, vad, lang, VoiceSettings.getThreads(ctx));
+        sWorkerTinySession = TinyAsrNative.openLiveSession(asr, vad, target.lang, VoiceSettings.getThreads(ctx));
         sWorkerTinySessionId = sessionId;
-        sWorkerTinySessionLang = lang;
-        Log.i(TAG, "[s=" + sessionId + "] Opened TinyASR live session lang=" + lang);
+        sWorkerTinySessionLang = target.lang;
+        sWorkerTinySessionAsrPath = asrPath;
+        Log.i(TAG, "[s=" + sessionId + "] Opened TinyASR live session lang=" + target.lang
+                + " pack=" + target.pack.id);
         return sWorkerTinySession;
     }
 
@@ -1698,6 +1725,7 @@ public final class VoiceRuntime {
             sWorkerTinySession = null;
             sWorkerTinySessionId = -1L;
             sWorkerTinySessionLang = null;
+            sWorkerTinySessionAsrPath = null;
         }
     }
 
@@ -1732,15 +1760,16 @@ public final class VoiceRuntime {
     }
 
     private static String transcribeWithTinyAsrLocal(Context ctx, float[] pcm) {
-        File asr = TinyAsrModelManager.resolveActiveModelFile(ctx);
         File vad = TinyAsrModelManager.resolveVadFile(ctx);
-        if (asr == null || vad == null) {
-            throw new IllegalStateException("Модель TinyASR не скачана");
-        }
         String lang = (VoiceSettings.isTinyAsrAutoVoice(ctx) && TinyAsrModelManager.isLidReady(ctx))
                 ? detectTinyAsrVoiceLang(ctx, pcm)
                 : TinyAsrModelManager.resolveEffectiveLanguage(ctx);
-        return TinyAsrNative.transcribeFile(asr, vad, pcm, lang, VoiceSettings.getThreads(ctx));
+        TinyAsrModelManager.ResolvedPackLang target = TinyAsrModelManager.resolveModelForLanguage(ctx, lang);
+        if (target.modelFile == null || vad == null) {
+            throw new IllegalStateException("Модель TinyASR не скачана");
+        }
+        Log.i(TAG, "Transcribe TinyASR file lang=" + target.lang + " pack=" + target.pack.id);
+        return TinyAsrNative.transcribeFile(target.modelFile, vad, pcm, target.lang, VoiceSettings.getThreads(ctx));
     }
 
     private static String formatSec(int samples) {

@@ -799,38 +799,283 @@ public final class VoiceSettingsActivity extends Activity {
     }
 
     private void showTinyAsrPackDialog() {
-        TinyAsrModelManager.ModelPack[] packs = TinyAsrModelManager.PACKS;
-        String currentId = VoiceSettings.getTinyAsrPack(this);
-        String[] labels = new String[packs.length];
-        int checked = 0;
-        for (int i = 0; i < packs.length; i++) {
-            labels[i] = packs[i].label;
-            if (packs[i].id.equals(currentId)) checked = i;
+        final java.util.LinkedHashSet<String> selected = new java.util.LinkedHashSet<>(
+                TinyAsrModelManager.resolveSelectedLanguages(this));
+        if (selected.isEmpty()) selected.add("ru");
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+
+        TextView sub = new TextView(this);
+        sub.setText("Выберите готовую связку или отметьте нужные языки. Клавиатура сама докачает нужные пакеты, а TinyLID будет слушать только отмеченные языки.");
+        sub.setTextColor(colorTextSecondary);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        sub.setPadding(0, 0, 0, dp(10));
+        content.addView(sub);
+
+        TextView presetsHdr = new TextView(this);
+        presetsHdr.setText("Быстрые связки");
+        presetsHdr.setTextColor(colorTextSecondary);
+        presetsHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        presetsHdr.setTypeface(Typeface.DEFAULT_BOLD);
+        presetsHdr.setPadding(0, 0, 0, dp(6));
+        content.addView(presetsHdr);
+
+        final TinyAsrModelManager.LanguagePreset[] presets = TinyAsrModelManager.LANGUAGE_PRESETS;
+        final TextView[] presetChips = new TextView[presets.length];
+        final java.util.List<TinyAsrModelManager.CatalogLanguage> allLangs = TinyAsrModelManager.collectAllCatalogLanguages();
+        final TextView[] langCheckBadges = new TextView[allLangs.size()];
+        final TextView[] langNameViews = new TextView[allLangs.size()];
+        final TextView summaryTv = new TextView(this);
+        final Button[] applyBtnRef = new Button[1];
+
+        final Runnable refreshDialogState = () -> {
+            java.util.List<String> curList = new ArrayList<>(selected);
+            for (int i = 0; i < presets.length; i++) {
+                TextView chip = presetChips[i];
+                if (chip == null) continue;
+                boolean matches = selected.size() == presets[i].languages.length;
+                if (matches) {
+                    for (String code : presets[i].languages) {
+                        if (!selected.contains(code)) {
+                            matches = false;
+                            break;
+                        }
+                    }
+                }
+                chip.setTextColor(matches ? colorAccent : colorTextPrimary);
+                chip.setBackground(makeRippleBg(matches ? colorBtnPrimaryBg : colorBtnSecondary, dp(14)));
+            }
+            for (int i = 0; i < allLangs.size(); i++) {
+                boolean on = selected.contains(allLangs.get(i).code);
+                if (langCheckBadges[i] != null) {
+                    langCheckBadges[i].setText(on ? "✓" : "");
+                    langCheckBadges[i].setTextColor(on ? colorAccent : colorTextSecondary);
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setCornerRadius(dp(6));
+                    bg.setColor(on ? colorBtnPrimaryBg : Color.TRANSPARENT);
+                    int uncheckedStroke = Color.argb(150,
+                            Color.red(colorTextSecondary),
+                            Color.green(colorTextSecondary),
+                            Color.blue(colorTextSecondary));
+                    bg.setStroke(dp(1), on ? colorAccent : uncheckedStroke);
+                    langCheckBadges[i].setBackground(bg);
+                }
+                if (langNameViews[i] != null) {
+                    langNameViews[i].setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
+                }
+            }
+            java.util.List<TinyAsrModelManager.ModelPack> req =
+                    TinyAsrModelManager.resolveRequiredPacksForLanguages(curList);
+            java.util.List<String> missingIds = new ArrayList<>();
+            StringBuilder reqNames = new StringBuilder();
+            for (int i = 0; i < req.size(); i++) {
+                TinyAsrModelManager.ModelPack p = req.get(i);
+                if (i > 0) reqNames.append(", ");
+                reqNames.append(p.id);
+                if (!TinyAsrModelManager.isPackDownloaded(this, p.id)) {
+                    missingIds.add(p.id);
+                }
+            }
+            boolean needLid = !TinyAsrModelManager.isLidReady(this);
+            StringBuilder note = new StringBuilder();
+            note.append("Выбрано: ").append(TinyAsrModelManager.formatLanguagesShort(curList, " + "));
+            if (missingIds.isEmpty() && !needLid) {
+                note.append(" • пакеты (").append(reqNames).append(") уже скачаны");
+                summaryTv.setTextColor(colorOk);
+            } else {
+                note.append(" • докачается: ");
+                if (!missingIds.isEmpty()) {
+                    for (int i = 0; i < missingIds.size(); i++) {
+                        if (i > 0) note.append(", ");
+                        note.append(missingIds.get(i));
+                    }
+                    note.append(" (~").append(missingIds.size() * 36).append(" МБ)");
+                } else {
+                    note.append("TinyLID (~4 МБ)");
+                }
+                summaryTv.setTextColor(colorWarn);
+            }
+            if (req.size() > TinyAsrNative.MAX_CACHED_MODELS) {
+                note.append("\nВ ОЗУ держатся 2 последних пакета, остальные подгружаются за ~1 с.");
+            }
+            summaryTv.setText(note.toString());
+            if (applyBtnRef[0] != null) {
+                applyBtnRef[0].setText((!missingIds.isEmpty() || needLid) ? "Применить и скачать" : "Применить");
+            }
+        };
+
+        // 2-column grid of quick preset chips
+        for (int i = 0; i < presets.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int c = 0; c < 2; c++) {
+                int idx = i + c;
+                if (idx < presets.length) {
+                    final TinyAsrModelManager.LanguagePreset preset = presets[idx];
+                    TextView chip = new TextView(this);
+                    chip.setText(preset.label);
+                    chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                    chip.setTypeface(Typeface.DEFAULT_BOLD);
+                    chip.setGravity(Gravity.CENTER);
+                    chip.setPadding(dp(10), dp(8), dp(10), dp(8));
+                    chip.setSingleLine(true);
+                    chip.setEllipsize(TextUtils.TruncateAt.END);
+                    chip.setOnClickListener(v -> {
+                        selected.clear();
+                        for (String code : preset.languages) selected.add(code);
+                        refreshDialogState.run();
+                    });
+                    presetChips[idx] = chip;
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    if (c == 0) clp.rightMargin = dp(6);
+                    row.addView(chip, clp);
+                } else {
+                    row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+                }
+            }
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(6);
+            content.addView(row, rlp);
         }
-        showMorpheChoiceDialog("Пакет модели TinyASR", null, labels, checked, which -> {
-            TinyAsrModelManager.ModelPack chosen = packs[which];
-            VoiceSettings.setTinyAsrPack(this, chosen.id);
+
+        TextView langsHdr = new TextView(this);
+        langsHdr.setText("Отдельные языки");
+        langsHdr.setTextColor(colorTextSecondary);
+        langsHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        langsHdr.setTypeface(Typeface.DEFAULT_BOLD);
+        langsHdr.setPadding(0, dp(6), 0, dp(4));
+        content.addView(langsHdr);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout langList = new LinearLayout(this);
+        langList.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < allLangs.size(); i++) {
+            final int idx = i;
+            final TinyAsrModelManager.CatalogLanguage item = allLangs.get(i);
+            boolean packReady = TinyAsrModelManager.isPackDownloaded(this, item.packId);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(4), dp(8), dp(4), dp(8));
+            row.setBackground(makeRippleBg(Color.TRANSPARENT, dp(10)));
+
+            TextView badge = new TextView(this);
+            badge.setGravity(Gravity.CENTER);
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            badge.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(22), dp(22));
+            blp.rightMargin = dp(10);
+            row.addView(badge, blp);
+            langCheckBadges[idx] = badge;
+
+            TextView nameTv = new TextView(this);
+            nameTv.setText(item.label);
+            nameTv.setTextColor(colorTextPrimary);
+            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            nameTv.setSingleLine(true);
+            nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(nameTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            langNameViews[idx] = nameTv;
+
+            TextView statusTag = new TextView(this);
+            statusTag.setText(packReady ? "скачан" : item.packId);
+            statusTag.setTextColor(packReady ? colorOk : colorTextSecondary);
+            statusTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            statusTag.setPadding(dp(6), 0, 0, 0);
+            row.addView(statusTag);
+
+            row.setOnClickListener(v -> {
+                if (selected.contains(item.code)) {
+                    if (selected.size() > 1) {
+                        selected.remove(item.code);
+                    } else {
+                        Toast.makeText(this, "Оставьте хотя бы один язык", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                } else {
+                    selected.add(item.code);
+                }
+                refreshDialogState.run();
+            });
+            langList.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        scroll.addView(langList);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+        content.addView(scroll, slp);
+
+        summaryTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        summaryTv.setPadding(0, dp(8), 0, 0);
+        content.addView(summaryTv);
+
+        LinearLayout actions = makeDialogActionsRow();
+        Button cancelBtn = makeStyledPill("Отмена", colorBtnSecondary, colorTextPrimary);
+        Button applyBtn = makeStyledPill("Применить", colorBtnPrimaryBg, colorAccent);
+        applyBtnRef[0] = applyBtn;
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        alp.leftMargin = dp(8);
+        actions.addView(cancelBtn);
+        actions.addView(applyBtn, alp);
+
+        refreshDialogState.run();
+
+        AlertDialog dialog = createMorpheDialog("Языки и связки TinyASR", null, content, actions, true);
+        cancelBtn.setOnClickListener(v -> dialog.dismiss());
+        applyBtn.setOnClickListener(v -> {
+            java.util.List<String> chosenLangs = new ArrayList<>(selected);
+            VoiceSettings.setTinyAsrEnabledLangs(this, chosenLangs);
+            java.util.List<TinyAsrModelManager.ModelPack> reqPacks =
+                    TinyAsrModelManager.resolveRequiredPacksForLanguages(chosenLangs);
+            if (!reqPacks.isEmpty()) {
+                VoiceSettings.setTinyAsrPack(this, reqPacks.get(0).id);
+            }
             String curLang = VoiceSettings.getTinyAsrLanguage(this);
             if (!VoiceSettings.TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(curLang)
                     && !VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(curLang)) {
-                VoiceSettings.setTinyAsrLanguage(this, chosen.getDefaultLanguage());
+                boolean stillEnabled = false;
+                for (String c : chosenLangs) {
+                    if (c.equalsIgnoreCase(curLang)) {
+                        stillEnabled = true;
+                        break;
+                    }
+                }
+                if (!stillEnabled) {
+                    VoiceSettings.setTinyAsrLanguage(this, chosenLangs.size() > 1
+                            ? VoiceSettings.TINYASR_LANG_AUTO_VOICE
+                            : chosenLangs.get(0));
+                }
+            } else if (chosenLangs.size() > 1) {
+                VoiceSettings.setTinyAsrLanguage(this, VoiceSettings.TINYASR_LANG_AUTO_VOICE);
             }
-            TinyAsrNative.unload();
+            dialog.dismiss();
             refreshVariantLabel();
             refreshTinyLangVisibilityAndLabel();
             refreshModelStatus();
+            boolean needDownload = !TinyAsrModelManager.isSelectedPackReady(this)
+                    || (VoiceSettings.isTinyAsrAutoVoice(this) && !TinyAsrModelManager.isLidReady(this));
+            if (needDownload && !isDownloading) {
+                onDownloadClicked();
+            }
         });
+        dialog.show();
     }
 
     private void showTinyAsrLangDialog() {
-        TinyAsrModelManager.ModelPack pack = TinyAsrModelManager.findPack(VoiceSettings.getTinyAsrPack(this));
+        String[][] langOpts = TinyAsrModelManager.collectReadyLanguageOptions(this);
         String current = VoiceSettings.getTinyAsrLanguage(this);
         boolean lidReady = TinyAsrModelManager.isLidReady(this);
-        String[] codes = new String[pack.languages.length + 2];
-        String[] labels = new String[pack.languages.length + 2];
+        String readySummary = TinyAsrModelManager.formatReadyLanguagesSummary(this);
+        String[] codes = new String[langOpts.length + 2];
+        String[] labels = new String[langOpts.length + 2];
         codes[0] = VoiceSettings.TINYASR_LANG_AUTO_VOICE;
         labels[0] = lidReady
-                ? "Авто (по голосу · TinyLID)"
+                ? ("Авто (по голосу · " + readySummary + ")")
                 : "Авто (по голосу · скачать TinyLID ~3.7 МБ)";
         codes[1] = VoiceSettings.TINYASR_LANG_AUTO_LAYOUT;
         labels[1] = "Авто (по раскладке)";
@@ -838,14 +1083,14 @@ public final class VoiceSettingsActivity extends Activity {
         if (VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(current)) {
             checked = 1;
         }
-        for (int i = 0; i < pack.languages.length; i++) {
-            codes[i + 2] = pack.languages[i];
-            labels[i + 2] = i < pack.languageLabels.length ? pack.languageLabels[i] : pack.languages[i];
-            if (pack.languages[i].equalsIgnoreCase(current)) checked = i + 2;
+        for (int i = 0; i < langOpts.length; i++) {
+            codes[i + 2] = langOpts[i][0];
+            labels[i + 2] = langOpts[i][1];
+            if (langOpts[i][0].equalsIgnoreCase(current)) checked = i + 2;
         }
         showMorpheChoiceDialog(
                 "Язык распознавания TinyASR",
-                "В режиме «по голосу» TinyLID определяет язык по первым секундам речи; «по раскладке» следует за языком клавиатуры.",
+                "В режиме «по голосу» TinyLID определяет язык среди выбранных языков; «по раскладке» следует за языком клавиатуры.",
                 labels, checked, which -> {
                     String picked = codes[which];
                     VoiceSettings.setTinyAsrLanguage(this, picked);
@@ -867,21 +1112,24 @@ public final class VoiceSettingsActivity extends Activity {
         if (tinyLangValueView != null && show) {
             String configured = VoiceSettings.getTinyAsrLanguage(this);
             if (VoiceSettings.TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(configured)) {
-                tinyLangValueView.setText(TinyAsrModelManager.isLidReady(this)
-                        ? "Авто (по голосу · TinyLID)"
-                        : "Авто (по голосу · без TinyLID)");
+                if (TinyAsrModelManager.isLidReady(this)) {
+                    String summary = TinyAsrModelManager.formatReadyLanguagesSummary(this);
+                    tinyLangValueView.setText("Авто (по голосу · " + summary + ")");
+                } else {
+                    tinyLangValueView.setText("Авто (по голосу · без TinyLID)");
+                }
                 return;
             }
             if (VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(configured)) {
                 tinyLangValueView.setText("Авто (по раскладке)");
                 return;
             }
-            TinyAsrModelManager.ModelPack pack = TinyAsrModelManager.findPack(VoiceSettings.getTinyAsrPack(this));
             String current = TinyAsrModelManager.resolveEffectiveLanguage(this);
+            String[][] opts = TinyAsrModelManager.collectReadyLanguageOptions(this);
             String label = current;
-            for (int i = 0; i < pack.languages.length; i++) {
-                if (pack.languages[i].equalsIgnoreCase(current)) {
-                    label = pack.languageLabels[i];
+            for (String[] opt : opts) {
+                if (opt[0].equalsIgnoreCase(current)) {
+                    label = opt[1];
                     break;
                 }
             }
@@ -941,8 +1189,15 @@ public final class VoiceSettingsActivity extends Activity {
     private void refreshVariantLabel() {
         if (variantValueView == null) return;
         if (isTinyAsrSelected()) {
-            TinyAsrModelManager.ModelPack pack = TinyAsrModelManager.findPack(VoiceSettings.getTinyAsrPack(this));
-            variantValueView.setText("TinyASR • " + pack.label);
+            String bundle = TinyAsrModelManager.formatSelectedLanguagesBundle(this);
+            java.util.List<TinyAsrModelManager.ModelPack> req =
+                    TinyAsrModelManager.listRequiredPacksForSelectedLanguages(this);
+            StringBuilder packIds = new StringBuilder();
+            for (int i = 0; i < req.size(); i++) {
+                if (i > 0) packIds.append(", ");
+                packIds.append(req.get(i).id);
+            }
+            variantValueView.setText("TinyASR • " + bundle + " (" + packIds + ")");
             return;
         }
         String variant = VoiceSettings.getModelVariant(this);
@@ -1210,7 +1465,7 @@ public final class VoiceSettingsActivity extends Activity {
             return;
         }
         final boolean tinyMode = isTinyAsrSelected();
-        if (tinyMode && TinyAsrModelManager.isActiveModelReady(this)) {
+        if (tinyMode && TinyAsrModelManager.isSelectedPackReady(this)) {
             if (!TinyAsrModelManager.isLidReady(this)) {
                 startTinyLidDownload();
             } else {
@@ -1234,21 +1489,40 @@ public final class VoiceSettingsActivity extends Activity {
         downloadProgress.setVisibility(View.VISIBLE);
         downloadProgress.setIndeterminate(true);
         final String variant = VoiceSettings.getModelVariant(this);
-        final String tinyPack = VoiceSettings.getTinyAsrPack(this);
+        final java.util.List<TinyAsrModelManager.ModelPack> tinyPacksToDownload = tinyMode
+                ? TinyAsrModelManager.listMissingPacksForSelectedLanguages(this)
+                : java.util.Collections.emptyList();
         new Thread(() -> {
             try {
-                VoiceModelManager.ProgressListener listener = (done, total) ->
-                        runOnUiThread(() -> {
-                            if (total > 0) {
-                                downloadProgress.setIndeterminate(false);
-                                downloadProgress.setProgress((int) ((done * 100L) / total));
-                                modelStatusView.setText(String.format("Загрузка: %.1f / %.1f МБ",
-                                        done / (1024f * 1024f), total / (1024f * 1024f)));
-                            }
-                        });
-                File f = tinyMode
-                        ? TinyAsrModelManager.downloadPack(this, tinyPack, downloadCancelled, listener)
-                        : VoiceModelManager.downloadModel(this, variant, downloadCancelled, listener);
+                File f;
+                if (tinyMode) {
+                    java.util.List<TinyAsrModelManager.ModelPack> list = tinyPacksToDownload.isEmpty()
+                            ? TinyAsrModelManager.listRequiredPacksForSelectedLanguages(this)
+                            : tinyPacksToDownload;
+                    f = TinyAsrModelManager.downloadPacks(this, list, downloadCancelled,
+                            (idx, totalPacks, packId, done, total) -> runOnUiThread(() -> {
+                                if (total > 0) {
+                                    downloadProgress.setIndeterminate(false);
+                                    downloadProgress.setProgress((int) ((done * 100L) / total));
+                                    String prefix = totalPacks > 1
+                                            ? String.format("Пакет %d/%d (%s): ", idx + 1, totalPacks, packId)
+                                            : String.format("Загрузка %s: ", packId);
+                                    modelStatusView.setText(String.format("%s%.1f / %.1f МБ",
+                                            prefix, done / (1024f * 1024f), total / (1024f * 1024f)));
+                                }
+                            }));
+                } else {
+                    VoiceModelManager.ProgressListener listener = (done, total) ->
+                            runOnUiThread(() -> {
+                                if (total > 0) {
+                                    downloadProgress.setIndeterminate(false);
+                                    downloadProgress.setProgress((int) ((done * 100L) / total));
+                                    modelStatusView.setText(String.format("Загрузка: %.1f / %.1f МБ",
+                                            done / (1024f * 1024f), total / (1024f * 1024f)));
+                                }
+                            });
+                    f = VoiceModelManager.downloadModel(this, variant, downloadCancelled, listener);
+                }
                 runOnUiThread(() -> Toast.makeText(this, "Готово: " + f.getName(), Toast.LENGTH_SHORT).show());
             } catch (Throwable t) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + t.getMessage(), Toast.LENGTH_LONG).show());
@@ -1257,6 +1531,7 @@ public final class VoiceSettingsActivity extends Activity {
                 runOnUiThread(() -> {
                     downloadBtn.setText("Скачать модель");
                     downloadProgress.setVisibility(View.GONE);
+                    refreshVariantLabel();
                     refreshTinyLangVisibilityAndLabel();
                     refreshModelStatus();
                 });
@@ -1407,37 +1682,100 @@ public final class VoiceSettingsActivity extends Activity {
             return;
         }
         boolean tinyMode = isTinyAsrSelected();
-        File active = tinyMode
-                ? (TinyAsrModelManager.isActiveModelReady(this) ? TinyAsrModelManager.resolveActiveModelFile(this) : null)
-                : VoiceModelManager.resolveActiveModelFile(this);
-        if (active != null) {
-            float mb = active.length() / (1024f * 1024f);
-            boolean needLid = tinyMode && !TinyAsrModelManager.isLidReady(this);
-            String lidSuffix = tinyMode
-                    ? (needLid ? " • без TinyLID" : " • TinyLID готов")
-                    : "";
-            modelStatusView.setText(String.format("Установлена: %s (%.0f МБ)%s\n%s",
-                    active.getName(), mb, lidSuffix, active.getParent()));
-            modelStatusView.setTextColor(colorOk);
-            if (downloadBtn != null) {
-                if (needLid) {
+        if (tinyMode) {
+            java.util.List<TinyAsrModelManager.ModelPack> reqPacks =
+                    TinyAsrModelManager.listRequiredPacksForSelectedLanguages(this);
+            java.util.List<TinyAsrModelManager.ModelPack> missingPacks =
+                    TinyAsrModelManager.listMissingPacksForSelectedLanguages(this);
+            boolean vadReady = TinyAsrModelManager.resolveVadFile(this) != null;
+            boolean needLid = !TinyAsrModelManager.isLidReady(this);
+            if (vadReady && missingPacks.isEmpty()) {
+                long totalBytes = 0L;
+                StringBuilder ids = new StringBuilder();
+                for (int i = 0; i < reqPacks.size(); i++) {
+                    TinyAsrModelManager.ModelPack p = reqPacks.get(i);
+                    File pf = TinyAsrModelManager.resolvePackModelFile(this, p.id);
+                    if (pf != null) totalBytes += pf.length();
+                    if (i > 0) ids.append(", ");
+                    ids.append(p.id);
+                }
+                String lidSuffix = needLid ? " • без TinyLID" : " • TinyLID готов";
+                String langs = TinyAsrModelManager.formatReadyLanguagesSummary(this);
+                modelStatusView.setText(String.format("Готово: %s (%.0f МБ)%s\nАктивные языки: %s",
+                        ids, totalBytes / (1024f * 1024f), lidSuffix, langs));
+                modelStatusView.setTextColor(colorOk);
+                if (downloadBtn != null) {
+                    if (needLid) {
+                        downloadBtn.setEnabled(true);
+                        downloadBtn.setAlpha(1.0f);
+                        downloadBtn.setText("Скачать TinyLID");
+                    } else {
+                        downloadBtn.setEnabled(false);
+                        downloadBtn.setAlpha(0.5f);
+                        downloadBtn.setText("Модель скачана");
+                    }
+                }
+                if (delBtn != null) {
+                    delBtn.setEnabled(true);
+                    delBtn.setAlpha(1.0f);
+                }
+            } else {
+                java.util.List<TinyAsrModelManager.ModelPack> ready = TinyAsrModelManager.listReadyPacks(this);
+                StringBuilder missIds = new StringBuilder();
+                for (int i = 0; i < missingPacks.size(); i++) {
+                    if (i > 0) missIds.append(", ");
+                    missIds.append(missingPacks.get(i).id);
+                }
+                if (!ready.isEmpty() && !missingPacks.isEmpty()) {
+                    modelStatusView.setText("Нужно докачать: " + missIds
+                            + "\nУже активны: " + TinyAsrModelManager.formatReadyLanguagesSummary(this));
+                    if (downloadBtn != null) {
+                        downloadBtn.setText(missingPacks.size() == 1
+                                ? ("Скачать " + missingPacks.get(0).id)
+                                : ("Скачать пакеты (" + missingPacks.size() + ")"));
+                    }
+                    if (delBtn != null) {
+                        delBtn.setEnabled(true);
+                        delBtn.setAlpha(1.0f);
+                    }
+                } else {
+                    String dir = TinyAsrModelManager.resolveTargetDir(this).getAbsolutePath();
+                    modelStatusView.setText("Не скачана • папка: " + dir);
+                    if (downloadBtn != null) {
+                        downloadBtn.setText(missingPacks.size() > 1
+                                ? ("Скачать пакеты (" + missingPacks.size() + ")")
+                                : "Скачать модель");
+                    }
+                    if (delBtn != null) {
+                        delBtn.setEnabled(false);
+                        delBtn.setAlpha(0.45f);
+                    }
+                }
+                modelStatusView.setTextColor(colorWarn);
+                if (downloadBtn != null) {
                     downloadBtn.setEnabled(true);
                     downloadBtn.setAlpha(1.0f);
-                    downloadBtn.setText("Скачать TinyLID");
-                } else {
-                    downloadBtn.setEnabled(false);
-                    downloadBtn.setAlpha(0.5f);
-                    downloadBtn.setText("Модель скачана");
                 }
+            }
+            return;
+        }
+        File active = VoiceModelManager.resolveActiveModelFile(this);
+        if (active != null) {
+            float mb = active.length() / (1024f * 1024f);
+            modelStatusView.setText(String.format("Установлена: %s (%.0f МБ)\n%s",
+                    active.getName(), mb, active.getParent()));
+            modelStatusView.setTextColor(colorOk);
+            if (downloadBtn != null) {
+                downloadBtn.setEnabled(false);
+                downloadBtn.setAlpha(0.5f);
+                downloadBtn.setText("Модель скачана");
             }
             if (delBtn != null) {
                 delBtn.setEnabled(true);
                 delBtn.setAlpha(1.0f);
             }
         } else {
-            String dir = (tinyMode
-                    ? TinyAsrModelManager.resolveTargetDir(this)
-                    : VoiceModelManager.resolveTargetDir(this)).getAbsolutePath();
+            String dir = VoiceModelManager.resolveTargetDir(this).getAbsolutePath();
             modelStatusView.setText("Не скачана • папка: " + dir);
             modelStatusView.setTextColor(colorWarn);
             if (downloadBtn != null) {

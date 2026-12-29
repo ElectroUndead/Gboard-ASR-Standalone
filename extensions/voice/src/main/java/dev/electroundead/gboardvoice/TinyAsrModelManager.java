@@ -12,7 +12,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPInputStream;
 
@@ -32,11 +38,52 @@ public final class TinyAsrModelManager {
     private static final long MIN_MODEL_BYTES = 10L * 1024L * 1024L;
     private static final long MIN_VAD_BYTES = 500L * 1024L;
     private static final long MIN_LID_BYTES = 500L * 1024L;
-    public static final float MIN_LID_CONFIDENCE = 0.45f;
+    // Silence/noise produces ~0.04 while real close-pair speech (e.g. Kyrgyz with 80-class softmax)
+    // produces 0.32..0.65; 0.22 reliably rejects silence without dropping valid Kyrgyz/Kazakh utterances.
+    public static final float MIN_LID_CONFIDENCE = 0.22f;
 
     /** Rejects low-confidence TinyLID guesses caused by silence or background noise. */
     public static boolean shouldAcceptLidResult(String lang, float probability) {
         return lang != null && !lang.trim().isEmpty() && probability >= MIN_LID_CONFIDENCE;
+    }
+
+    public static final class LanguagePreset {
+        public final String id;
+        public final String label;
+        public final String subtitle;
+        public final String[] languages;
+
+        public LanguagePreset(String id, String label, String subtitle, String[] languages) {
+            this.id = id;
+            this.label = label;
+            this.subtitle = subtitle;
+            this.languages = languages;
+        }
+    }
+
+    public static final LanguagePreset[] LANGUAGE_PRESETS = {
+            new LanguagePreset("ru_en", "RU + EN", "~36 МБ · 1 пакет", new String[]{"ru", "en"}),
+            new LanguagePreset("ru_en_uk", "RU + EN + UK", "~36 МБ · 1 пакет", new String[]{"ru", "en", "uk"}),
+            new LanguagePreset("ru_kk", "RU + KK", "Русский + Казахский (~76 МБ)", new String[]{"ru", "kk"}),
+            new LanguagePreset("ru_ky", "RU + KY", "Русский + Кыргызский (~76 МБ)", new String[]{"ru", "ky"}),
+            new LanguagePreset("ru_en_ky", "RU + EN + KY", "RU + EN + Кыргызский (~76 МБ)", new String[]{"ru", "en", "ky"}),
+            new LanguagePreset("ru_uz", "RU + UZ", "Русский + Узбекский (~69 МБ)", new String[]{"ru", "uz-Latn"})
+    };
+
+    public static final class CatalogLanguage {
+        public final String code;
+        public final String label;
+        public final String packId;
+
+        public CatalogLanguage(String code, String label, String packId) {
+            this.code = code;
+            this.label = label;
+            this.packId = packId;
+        }
+    }
+
+    public interface MultiPackProgressListener {
+        void onPackProgress(int packIndex, int totalPacks, String packId, long bytesRead, long totalBytes);
     }
 
     public static final class ModelPack {
@@ -117,26 +164,355 @@ public final class TinyAsrModelManager {
         return PACKS[0];
     }
 
+    /** Strictly matches a requested language tag against a pack's supported codes, or returns null. */
+    public static String matchPackLanguageStrict(ModelPack pack, String requested) {
+        if (pack == null || requested == null || requested.trim().isEmpty()) return null;
+        String req = requested.trim().replace('_', '-').toLowerCase(Locale.US);
+        for (String code : pack.languages) {
+            if (code.equalsIgnoreCase(req)) {
+                return code;
+            }
+        }
+        int dash = req.indexOf('-');
+        String base = dash > 0 ? req.substring(0, dash) : req;
+        for (String code : pack.languages) {
+            String cLow = code.toLowerCase(Locale.US);
+            if (cLow.equals(base) || cLow.startsWith(base + "-")) {
+                return code;
+            }
+        }
+        return null;
+    }
+
     /** Matches a requested language tag (e.g. "ru-RU", "uz-Latn", "en") against a pack's supported codes. */
     public static String matchPackLanguage(ModelPack pack, String requested) {
         if (pack == null) return "ru";
-        if (requested != null && !requested.trim().isEmpty()) {
-            String req = requested.trim().replace('_', '-').toLowerCase(Locale.US);
-            for (String code : pack.languages) {
-                if (code.equalsIgnoreCase(req)) {
-                    return code;
+        String strict = matchPackLanguageStrict(pack, requested);
+        return strict != null ? strict : pack.getDefaultLanguage();
+    }
+
+    /** Ordered list of ready packs: primary pack first (if downloaded), then other downloaded packs. */
+    static List<ModelPack> listReadyPacksFromIds(String primaryId, Set<String> downloadedIds) {
+        List<ModelPack> out = new ArrayList<>();
+        if (downloadedIds == null || downloadedIds.isEmpty()) return out;
+        ModelPack primary = findPack(primaryId);
+        if (downloadedIds.contains(primary.id)) {
+            out.add(primary);
+        }
+        for (ModelPack p : PACKS) {
+            if (!p.id.equals(primary.id) && downloadedIds.contains(p.id)) {
+                out.add(p);
+            }
+        }
+        return out;
+    }
+
+    /** Pure routing helper: resolves requested language across ready packs, returning {packId, langCode}. */
+    static String[] resolvePackAndLang(List<ModelPack> readyPacks, ModelPack primaryPack, String requested) {
+        if (readyPacks != null && !readyPacks.isEmpty()) {
+            for (ModelPack p : readyPacks) {
+                String m = matchPackLanguageStrict(p, requested);
+                if (m != null) {
+                    return new String[]{p.id, m};
                 }
             }
-            int dash = req.indexOf('-');
-            String base = dash > 0 ? req.substring(0, dash) : req;
-            for (String code : pack.languages) {
-                String cLow = code.toLowerCase(Locale.US);
-                if (cLow.equals(base) || cLow.startsWith(base + "-")) {
-                    return code;
+            ModelPack fallbackPack = readyPacks.get(0);
+            return new String[]{fallbackPack.id, fallbackPack.getDefaultLanguage()};
+        }
+        ModelPack fb = primaryPack != null ? primaryPack : PACKS[0];
+        return new String[]{fb.id, matchPackLanguage(fb, requested)};
+    }
+
+    /**
+     * Collects deduplicated TinyLID base language codes across all supplied packs
+     * (normalizing regional/script tags like uz-Latn -> uz and zh-Hans -> zh to match tinylid.bin).
+     */
+    static String[] collectLidCandidatesForPacks(List<ModelPack> packs) {
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        if (packs != null) {
+            for (ModelPack p : packs) {
+                if (p == null) continue;
+                for (String code : p.languages) {
+                    if (code == null || code.trim().isEmpty()) continue;
+                    String low = code.trim().toLowerCase(Locale.US);
+                    int dash = low.indexOf('-');
+                    set.add(dash > 0 ? low.substring(0, dash) : low);
                 }
             }
         }
-        return pack.getDefaultLanguage();
+        return set.toArray(new String[0]);
+    }
+
+    /** Collects unique {code, label} language options across the supplied packs in priority order. */
+    static String[][] collectLanguageOptionsForPacks(List<ModelPack> packs) {
+        LinkedHashMap<String, String> map = new LinkedHashMap<>();
+        if (packs != null) {
+            for (ModelPack p : packs) {
+                if (p == null) continue;
+                for (int i = 0; i < p.languages.length; i++) {
+                    String code = p.languages[i];
+                    if (code == null || code.isEmpty()) continue;
+                    if (!map.containsKey(code)) {
+                        String lbl = i < p.languageLabels.length ? p.languageLabels[i] : code;
+                        map.put(code, lbl);
+                    }
+                }
+            }
+        }
+        String[][] out = new String[map.size()][2];
+        int idx = 0;
+        for (Map.Entry<String, String> e : map.entrySet()) {
+            out[idx][0] = e.getKey();
+            out[idx][1] = e.getValue();
+            idx++;
+        }
+        return out;
+    }
+
+    public static final class ResolvedPackLang {
+        public final ModelPack pack;
+        public final String lang;
+        public final File modelFile;
+
+        public ResolvedPackLang(ModelPack pack, String lang, File modelFile) {
+            this.pack = pack;
+            this.lang = lang;
+            this.modelFile = modelFile;
+        }
+    }
+
+    public static File resolvePackModelFile(Context ctx, String packId) {
+        ModelPack pack = findPack(packId);
+        return resolveFile(ctx, pack.getFileName(), MIN_MODEL_BYTES);
+    }
+
+    public static boolean isPackDownloaded(Context ctx, String packId) {
+        return resolvePackModelFile(ctx, packId) != null;
+    }
+
+    public static List<ModelPack> listReadyPacks(Context ctx) {
+        Set<String> downloaded = new LinkedHashSet<>();
+        for (ModelPack p : PACKS) {
+            if (resolveFile(ctx, p.getFileName(), MIN_MODEL_BYTES) != null) {
+                downloaded.add(p.id);
+            }
+        }
+        return listReadyPacksFromIds(VoiceSettings.getTinyAsrPack(ctx), downloaded);
+    }
+
+    /** Collects all unique languages across PACKS in a user-friendly order (CIS first, then European/Asian). */
+    public static List<CatalogLanguage> collectAllCatalogLanguages() {
+        String[] priorityPacks = {"en-ru-uk", "kk-ky", "uz", "be", "tr-az", "ka-hy", "fr-de", "en-es-it-pt", "pl-cs-sk", "zh", "ja", "ko", "ar", "he"};
+        LinkedHashMap<String, CatalogLanguage> map = new LinkedHashMap<>();
+        for (String pid : priorityPacks) {
+            ModelPack p = findPack(pid);
+            if (!p.id.equals(pid)) continue;
+            for (int i = 0; i < p.languages.length; i++) {
+                String code = p.languages[i];
+                if (!map.containsKey(code)) {
+                    String lbl = i < p.languageLabels.length ? p.languageLabels[i] : code;
+                    map.put(code, new CatalogLanguage(code, lbl, p.id));
+                }
+            }
+        }
+        for (ModelPack p : PACKS) {
+            for (int i = 0; i < p.languages.length; i++) {
+                String code = p.languages[i];
+                if (!map.containsKey(code)) {
+                    String lbl = i < p.languageLabels.length ? p.languageLabels[i] : code;
+                    map.put(code, new CatalogLanguage(code, lbl, p.id));
+                }
+            }
+        }
+        return new ArrayList<>(map.values());
+    }
+
+    /** Returns the ordered unique ModelPacks required to cover all requested language codes. */
+    public static List<ModelPack> resolveRequiredPacksForLanguages(List<String> langs) {
+        LinkedHashMap<String, ModelPack> out = new LinkedHashMap<>();
+        if (langs != null) {
+            for (String code : langs) {
+                if (code == null || code.trim().isEmpty()) continue;
+                for (ModelPack p : PACKS) {
+                    if (matchPackLanguageStrict(p, code) != null) {
+                        out.putIfAbsent(p.id, p);
+                        break;
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    /**
+     * Filters configured enabled languages to those whose pack is downloaded.
+     * When configuredLangs is empty (legacy users), falls back to all languages of readyPacks.
+     */
+    static List<String> filterEnabledLanguagesForRuntime(
+            List<String> configuredLangs,
+            List<ModelPack> readyPacks,
+            ModelPack primaryPack) {
+        List<String> out = new ArrayList<>();
+        if (configuredLangs != null && !configuredLangs.isEmpty()) {
+            if (readyPacks != null && !readyPacks.isEmpty()) {
+                for (String code : configuredLangs) {
+                    for (ModelPack p : readyPacks) {
+                        String matched = matchPackLanguageStrict(p, code);
+                        if (matched != null) {
+                            if (!out.contains(matched)) out.add(matched);
+                            break;
+                        }
+                    }
+                }
+                if (!out.isEmpty()) return out;
+            } else {
+                for (String code : configuredLangs) {
+                    if (code != null && !code.trim().isEmpty() && !out.contains(code.trim())) {
+                        out.add(code.trim());
+                    }
+                }
+                if (!out.isEmpty()) return out;
+            }
+        }
+        if (readyPacks != null && !readyPacks.isEmpty()) {
+            for (ModelPack p : readyPacks) {
+                for (String code : p.languages) {
+                    if (!out.contains(code)) out.add(code);
+                }
+            }
+            return out;
+        }
+        ModelPack fb = primaryPack != null ? primaryPack : PACKS[0];
+        for (String code : fb.languages) {
+            if (!out.contains(code)) out.add(code);
+        }
+        return out;
+    }
+
+    /** Normalizes explicit language codes to deduplicated base ISO codes for tinylid.bin. */
+    static String[] collectLidCandidatesForLanguages(List<String> langs) {
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        if (langs != null) {
+            for (String code : langs) {
+                if (code == null || code.trim().isEmpty()) continue;
+                String low = code.trim().toLowerCase(Locale.US);
+                int dash = low.indexOf('-');
+                set.add(dash > 0 ? low.substring(0, dash) : low);
+            }
+        }
+        return set.toArray(new String[0]);
+    }
+
+    /** Looks up a human label for any catalog language code. */
+    public static String getLanguageDisplayLabel(String code) {
+        if (code == null) return "";
+        for (ModelPack p : PACKS) {
+            for (int i = 0; i < p.languages.length; i++) {
+                if (p.languages[i].equalsIgnoreCase(code)) {
+                    return i < p.languageLabels.length ? p.languageLabels[i] : code;
+                }
+            }
+        }
+        return code;
+    }
+
+    public static List<String> resolveSelectedLanguages(Context ctx) {
+        List<String> configured = VoiceSettings.getTinyAsrEnabledLangs(ctx);
+        if (!configured.isEmpty()) return configured;
+        return filterEnabledLanguagesForRuntime(null, listReadyPacks(ctx), findPack(VoiceSettings.getTinyAsrPack(ctx)));
+    }
+
+    public static List<String> resolveRuntimeEnabledLanguages(Context ctx) {
+        return filterEnabledLanguagesForRuntime(
+                VoiceSettings.getTinyAsrEnabledLangs(ctx),
+                listReadyPacks(ctx),
+                findPack(VoiceSettings.getTinyAsrPack(ctx)));
+    }
+
+    public static List<ModelPack> listRequiredPacksForSelectedLanguages(Context ctx) {
+        List<String> configured = VoiceSettings.getTinyAsrEnabledLangs(ctx);
+        if (!configured.isEmpty()) {
+            List<ModelPack> req = resolveRequiredPacksForLanguages(configured);
+            if (!req.isEmpty()) return req;
+        }
+        List<ModelPack> single = new ArrayList<>(1);
+        single.add(findPack(VoiceSettings.getTinyAsrPack(ctx)));
+        return single;
+    }
+
+    public static List<ModelPack> listMissingPacksForSelectedLanguages(Context ctx) {
+        List<ModelPack> missing = new ArrayList<>();
+        for (ModelPack p : listRequiredPacksForSelectedLanguages(ctx)) {
+            if (!isPackDownloaded(ctx, p.id)) {
+                missing.add(p);
+            }
+        }
+        return missing;
+    }
+
+    public static List<ModelPack> listEffectivePacks(Context ctx) {
+        List<ModelPack> ready = listReadyPacks(ctx);
+        if (!ready.isEmpty()) {
+            List<ModelPack> required = listRequiredPacksForSelectedLanguages(ctx);
+            LinkedHashMap<String, ModelPack> ordered = new LinkedHashMap<>();
+            for (ModelPack p : required) {
+                if (isPackDownloaded(ctx, p.id)) ordered.put(p.id, p);
+            }
+            for (ModelPack p : ready) {
+                ordered.putIfAbsent(p.id, p);
+            }
+            return new ArrayList<>(ordered.values());
+        }
+        return listRequiredPacksForSelectedLanguages(ctx);
+    }
+
+    public static String[] collectLidCandidates(Context ctx) {
+        return collectLidCandidatesForLanguages(resolveRuntimeEnabledLanguages(ctx));
+    }
+
+    public static String[][] collectReadyLanguageOptions(Context ctx) {
+        List<String> langs = resolveRuntimeEnabledLanguages(ctx);
+        String[][] out = new String[langs.size()][2];
+        for (int i = 0; i < langs.size(); i++) {
+            String code = langs.get(i);
+            out[i][0] = code;
+            out[i][1] = getLanguageDisplayLabel(code);
+        }
+        return out;
+    }
+
+    public static String formatLanguagesShort(List<String> langs, String separator) {
+        if (langs == null || langs.isEmpty()) return "RU";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < langs.size(); i++) {
+            if (i > 0) sb.append(separator);
+            String c = langs.get(i);
+            int dash = c.indexOf('-');
+            sb.append((dash > 0 ? c.substring(0, dash) : c).toUpperCase(Locale.US));
+        }
+        return sb.toString();
+    }
+
+    public static String formatReadyLanguagesSummary(Context ctx) {
+        return formatLanguagesShort(resolveRuntimeEnabledLanguages(ctx), ", ");
+    }
+
+    public static String formatSelectedLanguagesBundle(Context ctx) {
+        return formatLanguagesShort(resolveSelectedLanguages(ctx), " + ");
+    }
+
+    public static ResolvedPackLang resolveModelForLanguage(Context ctx, String requested) {
+        ModelPack primary = findPack(VoiceSettings.getTinyAsrPack(ctx));
+        List<ModelPack> ready = listEffectivePacks(ctx);
+        // Only treat packs that actually exist on disk as ready
+        List<ModelPack> downloaded = new ArrayList<>();
+        for (ModelPack p : ready) {
+            if (isPackDownloaded(ctx, p.id)) downloaded.add(p);
+        }
+        String[] pair = resolvePackAndLang(downloaded, primary, requested);
+        ModelPack target = findPack(pair[0]);
+        File modelFile = resolvePackModelFile(ctx, target.id);
+        return new ResolvedPackLang(target, pair[1], modelFile);
     }
 
     /** Reads the active Gboard keyboard layout language tag (e.g. "ru-RU", "en-US"), or null. */
@@ -165,14 +541,13 @@ public final class TinyAsrModelManager {
     }
 
     public static String resolveEffectiveLanguage(Context ctx) {
-        ModelPack pack = findPack(VoiceSettings.getTinyAsrPack(ctx));
         String configured = VoiceSettings.getTinyAsrLanguage(ctx);
         if (VoiceSettings.TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(configured)
                 || VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(configured)) {
             String layoutLang = resolveKeyboardLayoutLanguage(ctx);
-            return matchPackLanguage(pack, layoutLang);
+            return resolveModelForLanguage(ctx, layoutLang).lang;
         }
-        return matchPackLanguage(pack, configured);
+        return resolveModelForLanguage(ctx, configured).lang;
     }
 
     public static File getSharedDir() {
@@ -222,7 +597,12 @@ public final class TinyAsrModelManager {
     }
 
     public static boolean isActiveModelReady(Context ctx) {
-        return resolveActiveModelFile(ctx) != null && resolveVadFile(ctx) != null;
+        if (resolveVadFile(ctx) == null) return false;
+        return resolveActiveModelFile(ctx) != null || !listReadyPacks(ctx).isEmpty();
+    }
+
+    public static boolean isSelectedPackReady(Context ctx) {
+        return resolveVadFile(ctx) != null && listMissingPacksForSelectedLanguages(ctx).isEmpty();
     }
 
     private static File resolveFile(Context ctx, String name, long minBytes) {
@@ -280,6 +660,55 @@ public final class TinyAsrModelManager {
                 pack.getFileName() + ".gz", modelTarget, MIN_MODEL_BYTES, cancelled, listener);
         TinyAsrNative.unload();
         return modelTarget;
+    }
+
+    public static File downloadPacks(
+            Context ctx,
+            List<ModelPack> packs,
+            AtomicBoolean cancelled,
+            MultiPackProgressListener listener) throws Exception {
+        File dir = resolveTargetDir(ctx);
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new IllegalStateException("Не удалось создать папку: " + dir.getAbsolutePath());
+        }
+
+        File vadTarget = new File(dir, VAD_FILE_NAME);
+        if (!isValidFile(vadTarget, MIN_VAD_BYTES)) {
+            downloadAndGunzipWithFallback(
+                    VAD_FILE_NAME + ".gz", vadTarget, MIN_VAD_BYTES, cancelled, null);
+        }
+
+        File lidTarget = new File(dir, LID_FILE_NAME);
+        if (!isValidFile(lidTarget, MIN_LID_BYTES)) {
+            try {
+                downloadAndGunzipWithFallback(
+                        LID_FILE_NAME + ".gz", lidTarget, MIN_LID_BYTES, cancelled, null);
+            } catch (InterruptedException e) {
+                throw e;
+            } catch (Exception ignored) {
+                // TinyLID is optional
+            }
+        }
+
+        File lastFile = lidTarget;
+        int total = packs != null ? packs.size() : 0;
+        for (int i = 0; i < total; i++) {
+            final int idx = i;
+            final ModelPack pack = packs.get(i);
+            File modelTarget = new File(dir, pack.getFileName());
+            if (!isValidFile(modelTarget, MIN_MODEL_BYTES)) {
+                downloadAndGunzipWithFallback(
+                        pack.getFileName() + ".gz",
+                        modelTarget,
+                        MIN_MODEL_BYTES,
+                        cancelled,
+                        listener != null
+                                ? (done, tot) -> listener.onPackProgress(idx, total, pack.id, done, tot)
+                                : null);
+            }
+            lastFile = modelTarget;
+        }
+        return lastFile;
     }
 
     public static File downloadLid(

@@ -37,6 +37,7 @@ public final class VoiceSettings {
     public static final String KEY_GIGAAM_MULTI_LANGUAGE = "gigaam_multi_language";
     public static final String KEY_TINYASR_PACK = "tinyasr_pack";
     public static final String KEY_TINYASR_LANGUAGE = "tinyasr_language";
+    public static final String KEY_TINYASR_ENABLED_LANGS = "tinyasr_enabled_langs";
     public static final String KEY_DICTATION_MODE = "dictation_mode";
     public static final String KEY_INSERT_TARGET = "dictation_insert_target";
     public static final String KEY_SHARED_FOLDER = "use_shared_folder";
@@ -130,6 +131,45 @@ public final class VoiceSettings {
 
     public static boolean isTinyAsrAutoLayout(Context ctx) {
         return TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(getTinyAsrLanguage(ctx));
+    }
+
+    public static List<String> parseEnabledLangsCsv(String csv) {
+        List<String> out = new ArrayList<>();
+        if (csv == null || csv.trim().isEmpty()) return out;
+        for (String part : csv.split(",")) {
+            String code = part.trim();
+            if (code.isEmpty()) continue;
+            boolean dup = false;
+            for (String existing : out) {
+                if (existing.equalsIgnoreCase(code)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) out.add(code);
+        }
+        return out;
+    }
+
+    public static String formatEnabledLangsCsv(List<String> langs) {
+        if (langs == null || langs.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (String raw : langs) {
+            if (raw == null) continue;
+            String code = raw.trim();
+            if (code.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(code);
+        }
+        return sb.toString();
+    }
+
+    public static List<String> getTinyAsrEnabledLangs(Context ctx) {
+        return parseEnabledLangsCsv(prefs(ctx).getString(KEY_TINYASR_ENABLED_LANGS, ""));
+    }
+
+    public static void setTinyAsrEnabledLangs(Context ctx, List<String> langs) {
+        prefs(ctx).edit().putString(KEY_TINYASR_ENABLED_LANGS, formatEnabledLangsCsv(langs)).apply();
     }
 
     public static String formatTinyAsrLangShort(String lang) {
