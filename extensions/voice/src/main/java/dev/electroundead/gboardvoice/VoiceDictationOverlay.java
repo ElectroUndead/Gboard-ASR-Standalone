@@ -14,6 +14,10 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.transition.ChangeBounds;
+import android.transition.Fade;
+import android.transition.TransitionManager;
+import android.transition.TransitionSet;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -23,6 +27,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -375,23 +380,65 @@ public final class VoiceDictationOverlay {
         return Math.max(dp(ctx, 220), Math.min(maxAllowed, desired));
     }
 
+    private static TransitionSet makeSmoothTransition(long boundsMs, long fadeInMs, long fadeOutMs) {
+        TransitionSet set = new TransitionSet();
+        set.setOrdering(TransitionSet.ORDERING_TOGETHER);
+        PathInterpolator interp = new PathInterpolator(0.2f, 0f, 0f, 1f);
+        ChangeBounds cb = new ChangeBounds();
+        cb.setDuration(boundsMs);
+        cb.setInterpolator(interp);
+        Fade fadeOut = new Fade(Fade.OUT);
+        fadeOut.setDuration(fadeOutMs);
+        fadeOut.setInterpolator(interp);
+        Fade fadeIn = new Fade(Fade.IN);
+        fadeIn.setDuration(fadeInMs);
+        fadeIn.setInterpolator(interp);
+        set.addTransition(cb);
+        set.addTransition(fadeOut);
+        set.addTransition(fadeIn);
+        return set;
+    }
+
+    private static void beginSwitcherTransition(View switcher) {
+        if (switcher != null && switcher.getParent() instanceof ViewGroup) {
+            ViewGroup parent = (ViewGroup) switcher.getParent();
+            TransitionManager.endTransitions(parent);
+            TransitionManager.beginDelayedTransition(parent, makeSmoothTransition(150L, 120L, 80L));
+        }
+    }
+
     private static void renderDynamicModal(InputMethodService ims, VoicePanelConfig cfg) {
         Dialog window = ims.getWindow();
         if (window == null || window.getWindow() == null) return;
         View decorView = window.getWindow().getDecorView();
         if (!(decorView instanceof ViewGroup)) return;
         ViewGroup decor = (ViewGroup) decorView;
-        dismissActivePopup();
-        removeExistingModal(decor);
         FrameLayout host = findBestFrameHost(decor);
         if (host == null) return;
 
-        VoicePanelTheme.Palette p = VoicePanelTheme.resolvePalette(ims, cfg);
+        DisplayMetrics dm = ims.getResources().getDisplayMetrics();
+        int currentOrientation = ims.getResources().getConfiguration().orientation;
+        boolean canReusePopup = sActivePopup != null
+                && sActivePopup.isShowing()
+                && sPopupHost == host
+                && sActivePopup.getContentView() instanceof FrameLayout
+                && currentOrientation == sRenderedOrientation
+                && Math.abs(dm.widthPixels - sRenderedWidthPx) <= dp(ims, 80);
 
-        FrameLayout modal = new FrameLayout(ims);
-        modal.setTag(TAG_MODAL);
-        modal.setClickable(false);
-        modal.setFocusable(false);
+        final int preservedBottomInset = canReusePopup ? sLiveBottomInset : 0;
+        final FrameLayout modal;
+        if (canReusePopup) {
+            modal = (FrameLayout) sActivePopup.getContentView();
+        } else {
+            dismissActivePopup();
+            removeExistingModal(decor);
+            modal = new FrameLayout(ims);
+            modal.setTag(TAG_MODAL);
+            modal.setClickable(false);
+            modal.setFocusable(false);
+        }
+
+        VoicePanelTheme.Palette p = VoicePanelTheme.resolvePalette(ims, cfg);
 
         LinearLayout outerSheet = new LinearLayout(ims);
         outerSheet.setOrientation(LinearLayout.VERTICAL);
@@ -399,9 +446,9 @@ public final class VoiceDictationOverlay {
         outerSheet.setFocusable(false);
 
         boolean willUsePopup = host.getWindowToken() != null;
-        int bottomInset = willUsePopup ? 0 : resolveBottomNavInset(ims, decor, host);
+        int bottomInset = canReusePopup ? preservedBottomInset
+                : (willUsePopup ? 0 : resolveBottomNavInset(ims, decor, host));
 
-        DisplayMetrics dm = ims.getResources().getDisplayMetrics();
         DisplayMetrics realDm = new DisplayMetrics();
         WindowManager wm = (WindowManager) ims.getSystemService(Context.WINDOW_SERVICE);
         if (wm != null && wm.getDefaultDisplay() != null) {
@@ -415,7 +462,6 @@ public final class VoiceDictationOverlay {
         boolean dmIncludesNav = rawNavPx > 0 && realScreenH > 0 && dm.heightPixels >= realScreenH - dp(ims, 4);
         int navInsetDpForEditor = dmIncludesNav ? Math.round(rawNavPx / density) : 0;
         int usableHeightDp = Math.max(280, heightDp - navInsetDpForEditor);
-        int currentOrientation = ims.getResources().getConfiguration().orientation;
         boolean landscapeSplit = sEditMode && sEditorController != null
                 && VoicePanelEditorController.isLandscapeSplitDimensions(
                 currentOrientation == Configuration.ORIENTATION_LANDSCAPE, widthDp, heightDp);
@@ -553,7 +599,40 @@ public final class VoiceDictationOverlay {
         FrameLayout.LayoutParams sheetLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         sheetLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+
+        if (canReusePopup && sActivePopup != null) {
+            TransitionManager.endTransitions(modal);
+            TransitionManager.beginDelayedTransition(modal, makeSmoothTransition(190L, 150L, 90L));
+            modal.removeAllViews();
+            modal.addView(outerSheet, sheetLp);
+            final PopupWindow activePopupRef = sActivePopup;
+            if (rawNavPx > 0 && realScreenH > 0) {
+                modal.post(() -> {
+                    try {
+                        if (sActivePopup != activePopupRef || !activePopupRef.isShowing()) return;
+                        int[] modalLoc = new int[2];
+                        modal.getLocationOnScreen(modalLoc);
+                        int modalBottom = modalLoc[1] + modal.getHeight();
+                        int safeBottom = realScreenH - rawNavPx;
+                        if (modalBottom > safeBottom + dp(ims, 2)) {
+                            int overlap = Math.min(rawNavPx, modalBottom - safeBottom);
+                            applyDynamicBottomInset(ims, panelCard, outerSheet, cfg, p, dim, overlap);
+                        }
+                    } catch (Throwable ignored) {}
+                });
+            }
+            return;
+        }
+
         modal.addView(outerSheet, sheetLp);
+        outerSheet.setAlpha(0f);
+        outerSheet.setTranslationY(dp(ims, 20));
+        outerSheet.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(180L)
+                .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                .start();
 
         boolean shownInPopup = false;
         if (host.getWindowToken() != null) {
@@ -907,6 +986,7 @@ public final class VoiceDictationOverlay {
             enginePill.setOnClickListener(v -> {
                 if (editPreview) return;
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                beginSwitcherTransition(engineSwitcher);
                 langSwitcher.setVisibility(View.GONE);
                 if (engineSwitcher.getVisibility() == View.VISIBLE) {
                     engineSwitcher.setVisibility(View.GONE);
@@ -1799,12 +1879,14 @@ public final class VoiceDictationOverlay {
                 if (choices.length == 0) {
                     setStatus(ims, "Язык доступен для Multi v2 и TinyASR");
                 } else {
+                    beginSwitcherTransition(langSwitcher);
                     engineSwitcher.setVisibility(View.GONE);
                     langSwitcher.setVisibility(langSwitcher.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
                 }
                 break;
             }
             case VoicePanelConfig.ACTION_ENGINE:
+                beginSwitcherTransition(engineSwitcher);
                 langSwitcher.setVisibility(View.GONE);
                 engineSwitcher.setVisibility(engineSwitcher.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
                 break;
@@ -2093,6 +2175,14 @@ public final class VoiceDictationOverlay {
         cardLp.rightMargin = dp(ims, 6);
         cardLp.topMargin = Math.max(dp(ims, 2), Math.min(keyboardTopInHost + dp(ims, 2), maxTop));
         container.addView(card, cardLp);
+        card.setAlpha(0f);
+        card.setTranslationY(dp(ims, 10));
+        card.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(140L)
+                .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                .start();
 
         host.addView(container, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -2441,6 +2531,9 @@ public final class VoiceDictationOverlay {
         sActivePopup = null;
         if (popup != null) {
             try {
+                if (popup.getContentView() instanceof ViewGroup) {
+                    TransitionManager.endTransitions((ViewGroup) popup.getContentView());
+                }
                 if (popup.isShowing()) {
                     popup.dismiss();
                 }

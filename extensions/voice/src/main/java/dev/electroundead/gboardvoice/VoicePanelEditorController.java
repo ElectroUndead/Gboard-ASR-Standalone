@@ -7,11 +7,16 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.TextUtils;
+import android.transition.ChangeBounds;
+import android.transition.Fade;
+import android.transition.TransitionManager;
+import android.transition.TransitionSet;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -50,6 +55,11 @@ final class VoicePanelEditorController {
     private int pickerMode = PICKER_NONE;
     private int pickerTargetRow = 0;
     private int savedScrollY = 0;
+    private Context liveCtx;
+    private TextView[] liveTabs;
+    private FrameLayout liveScrollHost;
+    private ScrollView liveBodyScroll;
+    private LinearLayout liveBody;
 
     VoicePanelEditorController(VoicePanelConfig initial, Callbacks callbacks) {
         this(initial, TAB_BUTTONS, callbacks);
@@ -63,10 +73,60 @@ final class VoicePanelEditorController {
 
     void openTab(int tab) {
         if (tab < TAB_BUTTONS || tab > TAB_STYLE) return;
-        activeTab = tab;
+        switchTabInPlace(tab);
+    }
+
+    private void switchTabInPlace(int tabIdx) {
+        if (tabIdx == activeTab && liveBody != null) return;
+        activeTab = tabIdx;
         savedScrollY = 0;
-        if (tab != TAB_BUTTONS) {
+        if (tabIdx != TAB_BUTTONS) {
             pickerMode = PICKER_NONE;
+        }
+        if (liveBody != null && liveScrollHost != null && liveCtx != null && liveTabs != null) {
+            VoicePanelTheme.Palette p = VoicePanelTheme.resolvePalette(liveCtx, draft);
+            for (int i = 0; i < liveTabs.length; i++) {
+                TextView tab = liveTabs[i];
+                if (tab == null) continue;
+                boolean active = (activeTab == i);
+                tab.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                tab.setTextColor(active ? Color.WHITE : p.fgCol);
+                tab.setBackground(VoicePanelTheme.makeRipplePill(
+                        liveCtx,
+                        active ? p.accentFill : p.editorCardCol,
+                        active ? p.accentFill : p.editorStrokeCol,
+                        1, 10, p.rippleCol));
+            }
+            TransitionSet set = new TransitionSet();
+            set.setOrdering(TransitionSet.ORDERING_TOGETHER);
+            PathInterpolator interp = new PathInterpolator(0.2f, 0f, 0f, 1f);
+            ChangeBounds cb = new ChangeBounds();
+            cb.setDuration(150L);
+            cb.setInterpolator(interp);
+            Fade fadeOut = new Fade(Fade.OUT);
+            fadeOut.setDuration(80L);
+            fadeOut.setInterpolator(interp);
+            Fade fadeIn = new Fade(Fade.IN);
+            fadeIn.setDuration(140L);
+            fadeIn.setInterpolator(interp);
+            set.addTransition(cb);
+            set.addTransition(fadeOut);
+            set.addTransition(fadeIn);
+            TransitionManager.endTransitions(liveScrollHost);
+            TransitionManager.beginDelayedTransition(liveScrollHost, set);
+
+            liveBody.removeAllViews();
+            if (activeTab == TAB_BUTTONS) {
+                buildButtonsTab(liveCtx, liveBody, p);
+            } else if (activeTab == TAB_BLOCKS) {
+                buildBlocksTab(liveCtx, liveBody, p);
+            } else {
+                buildStyleTab(liveCtx, liveBody, p);
+            }
+            if (liveBodyScroll != null) {
+                liveBodyScroll.scrollTo(0, 0);
+            }
+            return;
         }
         callbacks.onDraftChanged();
     }
@@ -161,14 +221,17 @@ final class VoicePanelEditorController {
         dock.setBackground(dockBg);
 
         // 1. Tab bar: [Кнопки] [Блоки и размер] [Стиль и пресеты]
+        liveCtx = ctx;
         LinearLayout tabRow = new LinearLayout(ctx);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
         tabRow.setGravity(Gravity.CENTER_VERTICAL);
         String[] tabLabels = {"Кнопки", "Блоки и размер", "Стиль и пресеты"};
+        liveTabs = new TextView[tabLabels.length];
         for (int i = 0; i < tabLabels.length; i++) {
             final int tabIdx = i;
             boolean active = (activeTab == i);
             TextView tab = new TextView(ctx);
+            liveTabs[i] = tab;
             tab.setText(tabLabels[i]);
             tab.setContentDescription("Вкладка " + tabLabels[i]);
             tab.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -189,12 +252,7 @@ final class VoicePanelEditorController {
                     1, 10, p.rippleCol));
             tab.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                activeTab = tabIdx;
-                savedScrollY = 0;
-                if (tabIdx != TAB_BUTTONS) {
-                    pickerMode = PICKER_NONE;
-                }
-                callbacks.onDraftChanged();
+                switchTabInPlace(tabIdx);
             });
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -234,6 +292,9 @@ final class VoicePanelEditorController {
 
         scrollHost.addView(bodyScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        liveScrollHost = scrollHost;
+        liveBodyScroll = bodyScroll;
+        liveBody = body;
 
         int fadeBase = p.editorBgCol;
         int fadeTransparent = fadeBase & 0x00FFFFFF;
