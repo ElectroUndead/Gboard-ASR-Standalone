@@ -149,9 +149,9 @@ final class VoicePanelTheme {
         int editorStrokeCol = dark ? 0xFF313545 : 0xFFD6DCE6;
 
         if (VoicePanelConfig.SURFACE_GLASS.equals(cfg.surfaceStyle)) {
-            int bgCol = dark ? 0xBF2E4366 : 0xE3F2F8FF;
-            int bgColMid = dark ? 0xB3162238 : 0xD4DCEEFF;
-            int bgColEnd = dark ? 0xC40D1524 : 0xDEC8DDF8;
+            int bgCol = dark ? 0xD42E4366 : 0xE3F2F8FF;
+            int bgColMid = dark ? 0xCC162238 : 0xD4DCEEFF;
+            int bgColEnd = dark ? 0xD90D1524 : 0xDEC8DDF8;
             int cardCol = dark ? 0x614A6490 : 0xE0FFFFFF;
             int strokeCol = dark ? 0xCCA6CAFF : 0xCC7CA9EB;
             int buttonStrokeCol = dark ? 0x8CC2DCFF : 0xB39AB8E3;
@@ -184,15 +184,28 @@ final class VoicePanelTheme {
     }
 
     static Dimensions resolveDimensions(VoicePanelConfig cfg) {
+        return resolveDimensions(cfg, 0);
+    }
+
+    /**
+     * Resolves responsive dimensions for any screen height, landscape/split-screen mode,
+     * or non-standard keyboard height so the panel never overflows or hides the text field.
+     */
+    static Dimensions resolveDimensions(VoicePanelConfig cfg, int availableHeightDp) {
         float hScale = Math.max(VoicePanelConfig.HEIGHT_SCALE_MIN,
                 Math.min(VoicePanelConfig.HEIGHT_SCALE_MAX, cfg.heightScale)) / 100f;
+        if (availableHeightDp > 0 && availableHeightDp < 460) {
+            // Landscape or compact split-screen: compress vertical scale gently so text field stays visible
+            float cap = Math.max(0.72f, Math.min(1.0f, availableHeightDp / 460f));
+            hScale = Math.min(hScale, cap);
+        }
         int effWidth = cfg.effectiveWidthPercent();
         boolean narrow = cfg.isOneHand() || effWidth <= 86;
 
         int basePauseDp = 48;
         if (VoicePanelConfig.PAUSE_SIZE_S.equals(cfg.pauseSize)) basePauseDp = 40;
         else if (VoicePanelConfig.PAUSE_SIZE_L.equals(cfg.pauseSize)) basePauseDp = 58;
-        int pauseDp = Math.max(36, Math.min(64, Math.round(basePauseDp * (0.88f + 0.12f * hScale))));
+        int pauseDp = Math.max(32, Math.min(64, Math.round(basePauseDp * (0.76f + 0.24f * hScale))));
 
         int padH = narrow ? 10 : 14;
         int padTop = scaleInt(10, hScale, 5, 16);

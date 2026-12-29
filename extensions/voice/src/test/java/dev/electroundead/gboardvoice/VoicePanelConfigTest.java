@@ -255,6 +255,10 @@ public class VoicePanelConfigTest {
         assertEquals(226, tallPortraitH);
         int smallPortraitH = VoicePanelEditorController.computeBodyHeightDp(false, 600, false);
         assertEquals(180, smallPortraitH);
+
+        int navBarTallPreviewH = VoicePanelEditorController.computeBodyHeightDp(false, 680, true, 48, 135);
+        assertTrue("Editor body should stay compact with 48dp navbar and 135% height scale, got " + navBarTallPreviewH,
+                navBarTallPreviewH >= 116 && navBarTallPreviewH <= 185);
     }
 
     @Test

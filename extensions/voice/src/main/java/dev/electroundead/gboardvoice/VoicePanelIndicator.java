@@ -405,6 +405,13 @@ final class VoicePanelIndicator {
             float waveRight = boxRect.right - rightReserve;
             if (showWaveform && waveRight - waveLeft >= 48f * d) {
                 drawEdgeFadedBars(canvas, waveLeft, waveRight, cy, h * 0.56f, liveCol, 16, pausedState);
+            } else if (!showWaveform && waveRight - waveLeft >= 44f * d) {
+                String lbl = pausedState ? "На паузе" : "Слушаю…";
+                textPaint.setTextSize(11f * d);
+                textPaint.setColor(withAlpha(fgCol, 200));
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                Paint.FontMetrics fm = textPaint.getFontMetrics();
+                canvas.drawText(lbl, (waveLeft + waveRight) / 2f, cy - (fm.ascent + fm.descent) / 2f, textPaint);
             }
         }
 
@@ -463,6 +470,13 @@ final class VoicePanelIndicator {
             if (showWaveform && waveRight - leftEnd >= 44f * d) {
                 int barCol = dark ? 0xFFE4E4E7 : 0xFF27272A;
                 drawEdgeFadedBars(canvas, leftEnd, waveRight, cy, h * 0.52f, barCol, 12, pausedState);
+            } else if (!showWaveform && waveRight - leftEnd >= 44f * d) {
+                String lbl = pausedState ? "На паузе" : "Слушаю…";
+                textPaint.setTextSize(10.5f * d);
+                textPaint.setColor(withAlpha(fgCol, 175));
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                Paint.FontMetrics fm = textPaint.getFontMetrics();
+                canvas.drawText(lbl, (leftEnd + waveRight) / 2f, cy - (fm.ascent + fm.descent) / 2f, textPaint);
             }
         }
 

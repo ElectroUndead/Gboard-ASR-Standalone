@@ -701,6 +701,9 @@ public final class VoiceRuntime {
             }
         } else if (VoiceSettings.PROVIDER_TINYASR.equals(provider)) {
             VoiceSettings.setTinyAsrLanguage(ctx, langCode);
+            if (sRecording.get()) {
+                requestPhraseBufferReset();
+            }
             if (ims != null) {
                 VoiceDictationOverlay.refreshLiveHeader(ims);
                 VoiceDictationOverlay.setStatus(ims, "Язык TinyASR: " + VoiceSettings.formatTinyAsrLangFull(langCode));
