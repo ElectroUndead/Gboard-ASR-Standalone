@@ -4,9 +4,20 @@ import android.content.Context;
 import org.json.JSONObject;
 
 public final class VoiceSettingsBackup {
-    private static final int SCHEMA_VERSION = 1;
+    private static final int SCHEMA_VERSION = 2;
 
     private VoiceSettingsBackup() {}
+
+    public static void writePanelConfig(JSONObject root, VoicePanelConfig config) throws Exception {
+        if (root == null) return;
+        VoicePanelConfig safe = config == null ? VoicePanelConfig.defaultConfig() : config;
+        root.put(VoiceSettings.KEY_PANEL_CONFIG, safe.toJson());
+    }
+
+    public static VoicePanelConfig readPanelConfig(JSONObject root) {
+        if (root == null || !root.has(VoiceSettings.KEY_PANEL_CONFIG)) return null;
+        return VoicePanelConfig.fromJson(root.optString(VoiceSettings.KEY_PANEL_CONFIG, null));
+    }
 
     public static String exportJson(Context ctx) throws Exception {
         JSONObject root = new JSONObject();
@@ -27,6 +38,9 @@ public final class VoiceSettingsBackup {
         root.put(VoiceSettings.KEY_SPACEBAR_VOICE, VoiceSettings.isSpacebarVoiceEnabled(ctx));
         root.put(VoiceSettings.KEY_SPACEBAR_HOLD, VoiceSettings.isSpacebarHoldMode(ctx));
         root.put(VoiceSettings.KEY_HIDE_HEADER_MIC, VoiceSettings.isHideHeaderMic(ctx));
+        root.put(VoiceSettings.KEY_COPY_TO_CLIPBOARD, VoiceSettings.isCopyToClipboard(ctx));
+        root.put(VoiceSettings.KEY_MIC_SENSITIVITY, VoiceSettings.getMicSensitivity(ctx));
+        writePanelConfig(root, VoiceSettings.getPanelConfig(ctx));
         return root.toString(2);
     }
 
@@ -48,5 +62,9 @@ public final class VoiceSettingsBackup {
         if (root.has(VoiceSettings.KEY_SPACEBAR_VOICE)) VoiceSettings.setSpacebarVoiceEnabled(ctx, root.getBoolean(VoiceSettings.KEY_SPACEBAR_VOICE));
         if (root.has(VoiceSettings.KEY_SPACEBAR_HOLD)) VoiceSettings.setSpacebarHoldMode(ctx, root.getBoolean(VoiceSettings.KEY_SPACEBAR_HOLD));
         if (root.has(VoiceSettings.KEY_HIDE_HEADER_MIC)) VoiceSettings.setHideHeaderMic(ctx, root.getBoolean(VoiceSettings.KEY_HIDE_HEADER_MIC));
+        if (root.has(VoiceSettings.KEY_COPY_TO_CLIPBOARD)) VoiceSettings.setCopyToClipboard(ctx, root.getBoolean(VoiceSettings.KEY_COPY_TO_CLIPBOARD));
+        if (root.has(VoiceSettings.KEY_MIC_SENSITIVITY)) VoiceSettings.setMicSensitivity(ctx, root.getString(VoiceSettings.KEY_MIC_SENSITIVITY));
+        VoicePanelConfig panelCfg = readPanelConfig(root);
+        if (panelCfg != null) VoiceSettings.setPanelConfig(ctx, panelCfg);
     }
 }

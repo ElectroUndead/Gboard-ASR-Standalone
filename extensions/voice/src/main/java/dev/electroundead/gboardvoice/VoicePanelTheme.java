@@ -1,0 +1,542 @@
+package dev.electroundead.gboardvoice;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.view.View;
+
+/**
+ * Palette, surface styling, ripple drawables, and monochrome vector icons for the
+ * customizable Gboard ASR dictation panel.
+ */
+final class VoicePanelTheme {
+    static final int COLOR_REC_RED = 0xFFEF4444;
+    static final int COLOR_DEFAULT_BLUE = 0xFF2563EB;
+
+    private VoicePanelTheme() {}
+
+    static final class Palette {
+        final boolean dark;
+        final int bgCol;
+        final int bgColMid;
+        final int bgColEnd;
+        final int cardCol;
+        final int strokeCol;
+        final int buttonStrokeCol;
+        final int fgCol;
+        final int subCol;
+        final int previewBgCol;
+        final int accentFill;
+        final int accentSoft;
+        final int waveCol;
+        final int recCol;
+        final int rippleCol;
+        final int cornerDp;
+        final int buttonCornerDp;
+        final int strokeDp;
+        final int sideMarginDp;
+        final int bottomMarginDp;
+        final boolean allCornersRounded;
+        final int editorBgCol;
+        final int editorCardCol;
+        final int editorStrokeCol;
+
+        Palette(boolean dark, int bgCol, int bgColMid, int bgColEnd, int cardCol,
+                int strokeCol, int buttonStrokeCol, int fgCol, int subCol,
+                int previewBgCol, int accentFill, int accentSoft, int waveCol, int recCol,
+                int rippleCol, int cornerDp, int buttonCornerDp, int strokeDp,
+                int sideMarginDp, int bottomMarginDp, boolean allCornersRounded,
+                int editorBgCol, int editorCardCol, int editorStrokeCol) {
+            this.dark = dark;
+            this.bgCol = bgCol;
+            this.bgColMid = bgColMid;
+            this.bgColEnd = bgColEnd;
+            this.cardCol = cardCol;
+            this.strokeCol = strokeCol;
+            this.buttonStrokeCol = buttonStrokeCol;
+            this.fgCol = fgCol;
+            this.subCol = subCol;
+            this.previewBgCol = previewBgCol;
+            this.accentFill = accentFill;
+            this.accentSoft = accentSoft;
+            this.waveCol = waveCol;
+            this.recCol = recCol;
+            this.rippleCol = rippleCol;
+            this.cornerDp = cornerDp;
+            this.buttonCornerDp = buttonCornerDp;
+            this.strokeDp = strokeDp;
+            this.sideMarginDp = sideMarginDp;
+            this.bottomMarginDp = bottomMarginDp;
+            this.allCornersRounded = allCornersRounded;
+            this.editorBgCol = editorBgCol;
+            this.editorCardCol = editorCardCol;
+            this.editorStrokeCol = editorStrokeCol;
+        }
+    }
+
+    static final class Dimensions {
+        final int padH;
+        final int padTop;
+        final int padBottom;
+        final int centerTopGap;
+        final int centerBottomGap;
+        final int previewHeightDp;
+        final int statusHeightDp;
+        final int waveWidthDp;
+        final int waveHeightDp;
+        final int pauseSizeDp;
+        final int row1HeightDp;
+        final int row2HeightDp;
+        final int rowGapDp;
+
+        Dimensions(int padH, int padTop, int padBottom, int centerTopGap, int centerBottomGap,
+                   int previewHeightDp, int statusHeightDp, int waveWidthDp, int waveHeightDp,
+                   int pauseSizeDp, int row1HeightDp, int row2HeightDp, int rowGapDp) {
+            this.padH = padH;
+            this.padTop = padTop;
+            this.padBottom = padBottom;
+            this.centerTopGap = centerTopGap;
+            this.centerBottomGap = centerBottomGap;
+            this.previewHeightDp = previewHeightDp;
+            this.statusHeightDp = statusHeightDp;
+            this.waveWidthDp = waveWidthDp;
+            this.waveHeightDp = waveHeightDp;
+            this.pauseSizeDp = pauseSizeDp;
+            this.row1HeightDp = row1HeightDp;
+            this.row2HeightDp = row2HeightDp;
+            this.rowGapDp = rowGapDp;
+        }
+    }
+
+    static boolean isDark(Context ctx) {
+        int mode = ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    static int dp(Context ctx, int value) {
+        return Math.round(value * ctx.getResources().getDisplayMetrics().density);
+    }
+
+    static int accentSwatchColor(String accentId) {
+        if (VoicePanelConfig.ACCENT_RED.equals(accentId)) return 0xFFEF4444;
+        if (VoicePanelConfig.ACCENT_BLUE.equals(accentId)) return 0xFF2563EB;
+        if (VoicePanelConfig.ACCENT_EMERALD.equals(accentId)) return 0xFF10B981;
+        if (VoicePanelConfig.ACCENT_VIOLET.equals(accentId)) return 0xFF8B5CF6;
+        if (VoicePanelConfig.ACCENT_AMBER.equals(accentId)) return 0xFFF59E0B;
+        return 0xFF3B82F6;
+    }
+
+    static Palette resolvePalette(Context ctx, VoicePanelConfig cfg) {
+        boolean dark = isDark(ctx);
+        int accentFill = resolveAccentFill(cfg.accentColor);
+        int waveCol = resolveWaveColor(cfg.accentColor, dark);
+        int accentSoft = withAlpha(accentFill, dark ? 0x38 : 0x26);
+        int recCol = VoicePanelConfig.ACCENT_RED.equals(cfg.accentColor) ? 0xFFDC2626 : COLOR_REC_RED;
+        int rippleCol = dark ? 0x38FFFFFF : 0x24000000;
+        int fgCol = dark ? 0xFFF8FAFC : 0xFF111827;
+        int subCol = dark ? 0xFF9CA3AF : 0xFF4B5563;
+        int editorBgCol = dark ? 0xFF141720 : 0xFFF3F6FB;
+        int editorCardCol = dark ? 0xFF202432 : 0xFFFFFFFF;
+        int editorStrokeCol = dark ? 0xFF313545 : 0xFFD6DCE6;
+
+        if (VoicePanelConfig.SURFACE_GLASS.equals(cfg.surfaceStyle)) {
+            // Frosted translucent liquid-glass surface with specular top-left gradient & crystal rim
+            int bgCol = dark ? 0xBF2E4366 : 0xE3F2F8FF;
+            int bgColMid = dark ? 0xB3162238 : 0xD4DCEEFF;
+            int bgColEnd = dark ? 0xC40D1524 : 0xDEC8DDF8;
+            int cardCol = dark ? 0x614A6490 : 0xE0FFFFFF;
+            int strokeCol = dark ? 0xCCA6CAFF : 0xCC7CA9EB;
+            int buttonStrokeCol = dark ? 0x8CC2DCFF : 0xB39AB8E3;
+            int previewBgCol = dark ? 0x6B1D2C47 : 0xC4DCE8FA;
+            return new Palette(dark, bgCol, bgColMid, bgColEnd, cardCol, strokeCol, buttonStrokeCol,
+                    fgCol, subCol, previewBgCol, accentFill, accentSoft, waveCol, recCol, rippleCol,
+                    24, 15, 2, 8, 4, true, editorBgCol, editorCardCol, editorStrokeCol);
+        }
+
+        if (VoicePanelConfig.SURFACE_CAPSULE.equals(cfg.surfaceStyle)) {
+            // Floating pill island: visibly inset, deeply rounded corners, accent ring, pill buttons
+            int bgCol = dark ? blendColors(0xFF1D2233, accentFill, 0.16f) : 0xFFFFFFFF;
+            int bgColMid = dark ? 0xFF191D2C : 0xFFFAFCFF;
+            int bgColEnd = dark ? 0xFF121520 : blendColors(0xFFF0F4FA, accentFill, 0.08f);
+            int cardCol = dark ? 0xFF2B3146 : 0xFFEDF2FA;
+            int strokeCol = withAlpha(accentFill, dark ? 0xE0 : 0xB3);
+            int buttonStrokeCol = withAlpha(accentFill, dark ? 0x66 : 0x44);
+            int previewBgCol = dark ? 0xFF212638 : 0xFFE8EEF8;
+            return new Palette(dark, bgCol, bgColMid, bgColEnd, cardCol, strokeCol, buttonStrokeCol,
+                    fgCol, subCol, previewBgCol, accentFill, accentSoft, waveCol, recCol, rippleCol,
+                    30, 22, 2, 16, 10, true, editorBgCol, editorCardCol, editorStrokeCol);
+        }
+
+        // Standard docked card surface: full-width opaque sheet, flat bottom, rectangular rounded keys
+        int bgCol = dark ? 0xFF16181F : 0xFFF4F6FA;
+        int cardCol = dark ? 0xFF232631 : 0xFFFFFFFF;
+        int strokeCol = dark ? 0xFF313545 : 0xFFD6DCE6;
+        int previewBgCol = dark ? 0xFF1D202A : 0xFFEBF0F7;
+        return new Palette(dark, bgCol, bgCol, bgCol, cardCol, strokeCol, strokeCol,
+                fgCol, subCol, previewBgCol, accentFill, accentSoft, waveCol, recCol, rippleCol,
+                16, 9, 1, 0, 0, false, editorBgCol, editorCardCol, editorStrokeCol);
+    }
+
+    static Dimensions resolveDimensions(VoicePanelConfig cfg) {
+        int pauseDp = 48;
+        if (VoicePanelConfig.PAUSE_SIZE_S.equals(cfg.pauseSize)) pauseDp = 40;
+        else if (VoicePanelConfig.PAUSE_SIZE_L.equals(cfg.pauseSize)) pauseDp = 58;
+
+        if (VoicePanelConfig.HEIGHT_COMPACT.equals(cfg.heightPreset)) {
+            return new Dimensions(12, 6, 6, 4, 5, 42, 18, 112, 28, pauseDp, 30, 35, 6);
+        }
+        if (VoicePanelConfig.HEIGHT_TALL.equals(cfg.heightPreset)) {
+            return new Dimensions(14, 14, 12, 10, 10, 72, 24, 140, 44, pauseDp, 40, 45, 9);
+        }
+        return new Dimensions(14, 10, 10, 6, 8, 52, 20, 128, 38, pauseDp, 34, 40, 8);
+    }
+
+    private static int resolveAccentFill(String accentId) {
+        if (VoicePanelConfig.ACCENT_RED.equals(accentId)) return 0xFFEF4444;
+        if (VoicePanelConfig.ACCENT_BLUE.equals(accentId)) return 0xFF2563EB;
+        if (VoicePanelConfig.ACCENT_EMERALD.equals(accentId)) return 0xFF10B981;
+        if (VoicePanelConfig.ACCENT_VIOLET.equals(accentId)) return 0xFF8B5CF6;
+        if (VoicePanelConfig.ACCENT_AMBER.equals(accentId)) return 0xFFD97706;
+        return COLOR_DEFAULT_BLUE;
+    }
+
+    private static int resolveWaveColor(String accentId, boolean dark) {
+        if (VoicePanelConfig.ACCENT_RED.equals(accentId)) return dark ? 0xFFF87171 : 0xFFEF4444;
+        if (VoicePanelConfig.ACCENT_BLUE.equals(accentId)) return dark ? 0xFF60A5FA : 0xFF2563EB;
+        if (VoicePanelConfig.ACCENT_EMERALD.equals(accentId)) return dark ? 0xFF34D399 : 0xFF10B981;
+        if (VoicePanelConfig.ACCENT_VIOLET.equals(accentId)) return dark ? 0xFFA78BFA : 0xFF8B5CF6;
+        if (VoicePanelConfig.ACCENT_AMBER.equals(accentId)) return dark ? 0xFFFBBF24 : 0xFFD97706;
+        return dark ? 0xFF60A5FA : 0xFF2563EB;
+    }
+
+    static int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
+    }
+
+    static int blendColors(int base, int tint, float ratio) {
+        float inv = 1f - ratio;
+        int a = Color.alpha(base);
+        int r = Math.round(Color.red(base) * inv + Color.red(tint) * ratio);
+        int g = Math.round(Color.green(base) * inv + Color.green(tint) * ratio);
+        int b = Math.round(Color.blue(base) * inv + Color.blue(tint) * ratio);
+        return Color.argb(a, Math.min(255, Math.max(0, r)), Math.min(255, Math.max(0, g)), Math.min(255, Math.max(0, b)));
+    }
+
+    static GradientDrawable makePanelBackground(Context ctx, Palette p, boolean forceAllRounded) {
+        GradientDrawable gd;
+        if (p.bgCol != p.bgColEnd || p.bgCol != p.bgColMid) {
+            gd = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{p.bgCol, p.bgColMid, p.bgColEnd});
+        } else {
+            gd = new GradientDrawable();
+            gd.setColor(p.bgCol);
+        }
+        float r = dp(ctx, p.cornerDp);
+        if (p.allCornersRounded || forceAllRounded) {
+            gd.setCornerRadius(r);
+        } else {
+            gd.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        }
+        gd.setStroke(dp(ctx, p.strokeDp), p.strokeCol);
+        return gd;
+    }
+
+    static Drawable makeRipplePill(Context ctx, int fill, int stroke, int strokeDp, int radiusDp, int rippleColor) {
+        GradientDrawable content = new GradientDrawable();
+        content.setColor(fill);
+        content.setCornerRadius(dp(ctx, radiusDp));
+        if (strokeDp > 0) {
+            content.setStroke(dp(ctx, strokeDp), stroke);
+        }
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(Color.WHITE);
+        mask.setCornerRadius(dp(ctx, radiusDp));
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
+    }
+
+    static Drawable makeOvalRipple(Context ctx, int fill, int rippleColor) {
+        GradientDrawable content = new GradientDrawable();
+        content.setShape(GradientDrawable.OVAL);
+        content.setColor(fill);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(Color.WHITE);
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
+    }
+
+    static final class PausePlayIconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final RectF r1 = new RectF();
+        private final RectF r2 = new RectF();
+        private final float d;
+        private boolean isPaused = false;
+
+        PausePlayIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        void setPaused(boolean pausedState) {
+            this.isPaused = pausedState;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float scale = Math.min(w, h) / (48f * d);
+            if (!isPaused) {
+                float barW = 4.2f * d * scale;
+                float barH = 15f * d * scale;
+                float gap = 4.2f * d * scale;
+                float cr = 1.5f * d * scale;
+                r1.set(cx - gap / 2f - barW, cy - barH / 2f, cx - gap / 2f, cy + barH / 2f);
+                r2.set(cx + gap / 2f, cy - barH / 2f, cx + gap / 2f + barW, cy + barH / 2f);
+                canvas.drawRoundRect(r1, cr, cr, paint);
+                canvas.drawRoundRect(r2, cr, cr, paint);
+            } else {
+                float sz = 7.5f * d * scale;
+                float ox = 1.5f * d * scale;
+                path.reset();
+                path.moveTo(cx - sz * 0.7f + ox, cy - sz);
+                path.lineTo(cx + sz + ox, cy);
+                path.lineTo(cx - sz * 0.7f + ox, cy + sz);
+                path.close();
+                canvas.drawPath(path, paint);
+            }
+        }
+    }
+
+    static final class EditPencilIconView extends View {
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final float d;
+
+        EditPencilIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            stroke.setColor(color);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(Math.max(1.8f, 1.7f * d));
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            stroke.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float s = 6.2f * d;
+            // Diagonal pencil body + tip at bottom-left
+            path.reset();
+            path.moveTo(cx - s, cy + s);
+            path.lineTo(cx - s * 0.72f, cy + s * 0.12f);
+            path.lineTo(cx + s * 0.42f, cy - s);
+            path.lineTo(cx + s, cy - s * 0.42f);
+            path.lineTo(cx - s * 0.12f, cy + s * 0.72f);
+            path.close();
+            // Eraser collar line
+            path.moveTo(cx + s * 0.12f, cy - s * 0.70f);
+            path.lineTo(cx + s * 0.70f, cy - s * 0.12f);
+            canvas.drawPath(path, stroke);
+        }
+    }
+
+    static final class CloseIconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float d;
+
+        CloseIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, 1.9f * d));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float r = 5.2f * d;
+            canvas.drawLine(cx - r, cy - r, cx + r, cy + r, paint);
+            canvas.drawLine(cx + r, cy - r, cx - r, cy + r, paint);
+        }
+    }
+
+    static final class PlusIconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float d;
+
+        PlusIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, 2.0f * d));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float r = 5.5f * d;
+            canvas.drawLine(cx - r, cy, cx + r, cy, paint);
+            canvas.drawLine(cx, cy - r, cx, cy + r, paint);
+        }
+    }
+
+    static final class EnterIconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final float d;
+
+        EnterIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, 2.0f * d));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float iw = 16f * d;
+            float ih = 11f * d;
+            float left = cx - iw / 2f;
+            float right = cx + iw / 2f;
+            float top = cy - ih / 2f;
+            float midY = cy + ih * 0.22f;
+            float head = 4.2f * d;
+
+            path.reset();
+            path.moveTo(right, top);
+            path.lineTo(right, midY);
+            path.lineTo(left, midY);
+            path.moveTo(left + head, midY - head);
+            path.lineTo(left, midY);
+            path.lineTo(left + head, midY + head);
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    static final class BackspaceIconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final float d;
+
+        BackspaceIconView(Context ctx, int color) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, 2.0f * d));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float iw = 19f * d;
+            float ih = 13f * d;
+            float left = cx - iw / 2f;
+            float right = cx + iw / 2f;
+            float top = cy - ih / 2f;
+            float bottom = cy + ih / 2f;
+            float tipX = left + 5.2f * d;
+
+            path.reset();
+            path.moveTo(left, cy);
+            path.lineTo(tipX, top);
+            path.lineTo(right, top);
+            path.lineTo(right, bottom);
+            path.lineTo(tipX, bottom);
+            path.close();
+
+            float xCx = cx + 2.0f * d;
+            float xR = 2.8f * d;
+            path.moveTo(xCx - xR, cy - xR);
+            path.lineTo(xCx + xR, cy + xR);
+            path.moveTo(xCx + xR, cy - xR);
+            path.lineTo(xCx - xR, cy + xR);
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    static final class WaveformView extends View {
+        private static final int BARS = 14;
+        private final float[] levels = new float[BARS];
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+
+        WaveformView(Context ctx, int color) {
+            super(ctx);
+            paint.setColor(color);
+            for (int i = 0; i < BARS; i++) {
+                levels[i] = 0.18f + (i % 3) * 0.08f;
+            }
+        }
+
+        void pushLevel(float lvl) {
+            System.arraycopy(levels, 1, levels, 0, BARS - 1);
+            levels[BARS - 1] = Math.max(0.12f, Math.min(1f, lvl));
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float slot = (float) w / BARS;
+            float barW = Math.max(3f, slot * 0.52f);
+            float r = barW / 2f;
+            for (int i = 0; i < BARS; i++) {
+                float bh = Math.max(barW, h * levels[i]);
+                float cx = i * slot + slot / 2f;
+                float top = (h - bh) / 2f;
+                rect.set(cx - barW / 2f, top, cx + barW / 2f, top + bh);
+                canvas.drawRoundRect(rect, r, r, paint);
+            }
+        }
+    }
+}

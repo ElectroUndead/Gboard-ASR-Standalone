@@ -1,0 +1,776 @@
+package dev.electroundead.gboardvoice;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.List;
+
+/**
+ * Live 3-tab editor controller embedded directly inside the dictation overlay.
+ * Mutates an isolated draft copy of VoicePanelConfig and triggers real-time preview redraws.
+ */
+final class VoicePanelEditorController {
+    private static final int TAB_BUTTONS = 0;
+    private static final int TAB_BLOCKS = 1;
+    private static final int TAB_STYLE = 2;
+
+    private static final int PICKER_NONE = 0;
+    private static final int PICKER_ADD = 1;
+    private static final int PICKER_REPLACE = 2;
+
+    interface Callbacks {
+        void onDraftChanged();
+        void onSave(VoicePanelConfig config);
+        void onCancel();
+    }
+
+    private VoicePanelConfig draft;
+    private final Callbacks callbacks;
+    private int activeTab = TAB_BUTTONS;
+    private int selectedRow = -1;
+    private int selectedIndex = -1;
+    private int pickerMode = PICKER_NONE;
+    private int pickerTargetRow = 0;
+    private int savedScrollY = 0;
+
+    VoicePanelEditorController(VoicePanelConfig initial, Callbacks callbacks) {
+        this.draft = initial == null ? VoicePanelConfig.defaultConfig() : initial.copy();
+        this.callbacks = callbacks;
+    }
+
+    VoicePanelConfig getDraft() {
+        return draft;
+    }
+
+    int getSelectedRow() {
+        return selectedRow;
+    }
+
+    int getSelectedIndex() {
+        return selectedIndex;
+    }
+
+    void onPreviewButtonClicked(int rowIndex, int index) {
+        List<String> row = draft.getRow(rowIndex);
+        if (index < 0 || index >= row.size()) return;
+        activeTab = TAB_BUTTONS;
+        pickerMode = PICKER_NONE;
+        if (selectedRow == rowIndex && selectedIndex == index) {
+            selectedRow = -1;
+            selectedIndex = -1;
+        } else {
+            selectedRow = rowIndex;
+            selectedIndex = index;
+        }
+        callbacks.onDraftChanged();
+    }
+
+    void onPreviewAddClicked(int rowIndex) {
+        activeTab = TAB_BUTTONS;
+        selectedRow = -1;
+        selectedIndex = -1;
+        pickerMode = PICKER_ADD;
+        pickerTargetRow = rowIndex;
+        callbacks.onDraftChanged();
+    }
+
+    boolean isPickerOpen() {
+        return pickerMode != PICKER_NONE;
+    }
+
+    static boolean isLandscapeSplitDimensions(boolean landscapeOrientation, int widthDp, int heightDp) {
+        return (landscapeOrientation || widthDp > heightDp) && widthDp >= 540 && heightDp < 540;
+    }
+
+    static int computeBodyHeightDp(boolean landscapeSplit, int screenHeightDp, boolean pickerOpen) {
+        if (landscapeSplit) {
+            int available = Math.max(112, screenHeightDp - 174);
+            return Math.min(184, available);
+        }
+        int desired = pickerOpen ? 232 : 226;
+        if (screenHeightDp > 0 && screenHeightDp < 680) {
+            return Math.max(132, Math.min(desired, screenHeightDp - 420));
+        }
+        return desired;
+    }
+
+    View buildEditorDock(Context ctx) {
+        return buildEditorDock(ctx, 0);
+    }
+
+    View buildEditorDock(Context ctx, int bodyHeightPxOverride) {
+        VoicePanelTheme.Palette p = VoicePanelTheme.resolvePalette(ctx, draft);
+        int dp = VoicePanelTheme.dp(ctx, 1);
+
+        LinearLayout dock = new LinearLayout(ctx);
+        dock.setOrientation(LinearLayout.VERTICAL);
+        dock.setClickable(true);
+        dock.setFocusable(false);
+        dock.setPadding(VoicePanelTheme.dp(ctx, 10), VoicePanelTheme.dp(ctx, 8),
+                VoicePanelTheme.dp(ctx, 10), VoicePanelTheme.dp(ctx, 8));
+
+        GradientDrawable dockBg = new GradientDrawable();
+        dockBg.setColor(p.editorBgCol);
+        dockBg.setCornerRadius(VoicePanelTheme.dp(ctx, 14));
+        dockBg.setStroke(dp, p.editorStrokeCol);
+        dock.setBackground(dockBg);
+
+        // 1. Tab bar: [Кнопки] [Блоки и размер] [Стиль и пресеты]
+        LinearLayout tabRow = new LinearLayout(ctx);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.setGravity(Gravity.CENTER_VERTICAL);
+        String[] tabLabels = {"Кнопки", "Блоки и размер", "Стиль и пресеты"};
+        for (int i = 0; i < tabLabels.length; i++) {
+            final int tabIdx = i;
+            boolean active = (activeTab == i);
+            TextView tab = new TextView(ctx);
+            tab.setText(tabLabels[i]);
+            tab.setContentDescription("Вкладка " + tabLabels[i]);
+            tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            tab.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tab.setTextColor(active ? Color.WHITE : p.fgCol);
+            tab.setGravity(Gravity.CENTER);
+            tab.setSingleLine(true);
+            tab.setEllipsize(TextUtils.TruncateAt.END);
+            tab.setPadding(VoicePanelTheme.dp(ctx, 6), VoicePanelTheme.dp(ctx, 7),
+                    VoicePanelTheme.dp(ctx, 6), VoicePanelTheme.dp(ctx, 7));
+            tab.setClickable(true);
+            tab.setFocusable(false);
+            tab.setBackground(VoicePanelTheme.makeRipplePill(
+                    ctx,
+                    active ? p.accentFill : p.editorCardCol,
+                    active ? p.accentFill : p.editorStrokeCol,
+                    1, 10, p.rippleCol));
+            tab.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                activeTab = tabIdx;
+                savedScrollY = 0;
+                if (tabIdx != TAB_BUTTONS) {
+                    pickerMode = PICKER_NONE;
+                }
+                callbacks.onDraftChanged();
+            });
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < tabLabels.length - 1) tlp.rightMargin = VoicePanelTheme.dp(ctx, 6);
+            tabRow.addView(tab, tlp);
+        }
+        LinearLayout.LayoutParams tabRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tabRowLp.bottomMargin = VoicePanelTheme.dp(ctx, 8);
+        dock.addView(tabRow, tabRowLp);
+
+        // 2. Scrollable tab body (capped height so live preview always fits comfortably above)
+        ScrollView bodyScroll = new ScrollView(ctx);
+        bodyScroll.setVerticalScrollBarEnabled(true);
+        bodyScroll.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
+        bodyScroll.setFillViewport(false);
+        LinearLayout body = new LinearLayout(ctx);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(0, 0, VoicePanelTheme.dp(ctx, 8), 0);
+
+        if (activeTab == TAB_BUTTONS) {
+            buildButtonsTab(ctx, body, p);
+        } else if (activeTab == TAB_BLOCKS) {
+            buildBlocksTab(ctx, body, p);
+        } else {
+            buildStyleTab(ctx, body, p);
+        }
+        bodyScroll.addView(body, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final int targetScrollY = savedScrollY;
+        bodyScroll.post(() -> bodyScroll.scrollTo(0, targetScrollY));
+        bodyScroll.getViewTreeObserver().addOnScrollChangedListener(() -> savedScrollY = bodyScroll.getScrollY());
+
+        int maxBodyH = bodyHeightPxOverride > 0
+                ? bodyHeightPxOverride
+                : VoicePanelTheme.dp(ctx, pickerMode != PICKER_NONE ? 232 : 226);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, maxBodyH);
+        bodyLp.bottomMargin = VoicePanelTheme.dp(ctx, 8);
+        dock.addView(bodyScroll, bodyLp);
+
+        // 3. Footer: [Сброс] [Отмена] [Сохранить]
+        LinearLayout footer = new LinearLayout(ctx);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView resetBtn = makeFooterBtn(ctx, "Сброс", p.editorCardCol, p.editorStrokeCol, p.fgCol, p.rippleCol);
+        resetBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            draft = VoicePanelConfig.defaultConfig();
+            selectedRow = -1;
+            selectedIndex = -1;
+            pickerMode = PICKER_NONE;
+            callbacks.onDraftChanged();
+        });
+        LinearLayout.LayoutParams f1 = new LinearLayout.LayoutParams(0, VoicePanelTheme.dp(ctx, 36), 0.85f);
+        f1.rightMargin = VoicePanelTheme.dp(ctx, 6);
+        footer.addView(resetBtn, f1);
+
+        TextView cancelBtn = makeFooterBtn(ctx, "Отмена", p.editorCardCol, p.editorStrokeCol, p.fgCol, p.rippleCol);
+        cancelBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            callbacks.onCancel();
+        });
+        LinearLayout.LayoutParams f2 = new LinearLayout.LayoutParams(0, VoicePanelTheme.dp(ctx, 36), 0.9f);
+        f2.rightMargin = VoicePanelTheme.dp(ctx, 6);
+        footer.addView(cancelBtn, f2);
+
+        TextView saveBtn = makeFooterBtn(ctx, "\u2713 Сохранить", p.accentFill, p.accentFill, Color.WHITE, p.rippleCol);
+        saveBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            callbacks.onSave(draft.copy());
+        });
+        footer.addView(saveBtn, new LinearLayout.LayoutParams(0, VoicePanelTheme.dp(ctx, 36), 1.25f));
+
+        dock.addView(footer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return dock;
+    }
+
+    private void buildButtonsTab(Context ctx, LinearLayout body, VoicePanelTheme.Palette p) {
+        if (!draft.showToolsRow) {
+            TextView hiddenBanner = new TextView(ctx);
+            hiddenBanner.setText("Ряд инструментов скрыт: нажмите, чтобы вернуть");
+            hiddenBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            hiddenBanner.setTextColor(p.accentFill);
+            hiddenBanner.setGravity(Gravity.CENTER);
+            hiddenBanner.setPadding(VoicePanelTheme.dp(ctx, 8), VoicePanelTheme.dp(ctx, 6),
+                    VoicePanelTheme.dp(ctx, 8), VoicePanelTheme.dp(ctx, 6));
+            hiddenBanner.setClickable(true);
+            hiddenBanner.setBackground(VoicePanelTheme.makeRipplePill(
+                    ctx, p.accentSoft, p.accentFill, 1, 8, p.rippleCol));
+            hiddenBanner.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                draft.showToolsRow = true;
+                draft.markCustom();
+                callbacks.onDraftChanged();
+            });
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.bottomMargin = VoicePanelTheme.dp(ctx, 6);
+            body.addView(hiddenBanner, blp);
+        }
+
+        // Validate selection against current row sizes
+        if (selectedRow >= 0) {
+            List<String> selList = draft.getRow(selectedRow);
+            if (selectedIndex < 0 || selectedIndex >= selList.size()) {
+                selectedRow = -1;
+                selectedIndex = -1;
+            }
+        }
+
+        if (selectedRow >= 0 && selectedIndex >= 0) {
+            List<String> row = draft.getRow(selectedRow);
+            String actionId = row.get(selectedIndex);
+            VoicePanelConfig.ActionMeta meta = VoicePanelConfig.getActionMeta(actionId);
+
+            TextView selTitle = makeSectionLabel(ctx,
+                    "Выбрано («Ряд " + (selectedRow + 1) + "»): " + meta.label, p.fgCol);
+            body.addView(selTitle);
+
+            LinearLayout ctrlRow = new LinearLayout(ctx);
+            ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
+            ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            boolean canLeft = selectedIndex > 0;
+            boolean canRight = selectedIndex < row.size() - 1;
+            boolean canRemove = !(selectedRow == 1 && row.size() <= 1);
+
+            TextView leftBtn = makeSmallControl(ctx, "\u2190", canLeft, false, p);
+            leftBtn.setContentDescription("Сдвинуть влево");
+            leftBtn.setOnClickListener(v -> {
+                if (!canLeft) return;
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                selectedIndex = draft.moveAction(selectedRow, selectedIndex, -1);
+                callbacks.onDraftChanged();
+            });
+            addWithMargin(ctrlRow, leftBtn, 0, VoicePanelTheme.dp(ctx, 34), 0.7f, 6, ctx);
+
+            TextView rightBtn = makeSmallControl(ctx, "\u2192", canRight, false, p);
+            rightBtn.setContentDescription("Сдвинуть вправо");
+            rightBtn.setOnClickListener(v -> {
+                if (!canRight) return;
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                selectedIndex = draft.moveAction(selectedRow, selectedIndex, 1);
+                callbacks.onDraftChanged();
+            });
+            addWithMargin(ctrlRow, rightBtn, 0, VoicePanelTheme.dp(ctx, 34), 0.7f, 6, ctx);
+
+            TextView replaceBtn = makeSmallControl(ctx, "Заменить", true, pickerMode == PICKER_REPLACE, p);
+            replaceBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (pickerMode == PICKER_REPLACE) {
+                    pickerMode = PICKER_NONE;
+                } else {
+                    pickerMode = PICKER_REPLACE;
+                    pickerTargetRow = selectedRow;
+                }
+                callbacks.onDraftChanged();
+            });
+            addWithMargin(ctrlRow, replaceBtn, 0, VoicePanelTheme.dp(ctx, 34), 1.4f, 6, ctx);
+
+            TextView delBtn = makeSmallControl(ctx, "\u2715 Удалить", canRemove, false, p);
+            delBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (!canRemove) {
+                    Toast.makeText(ctx, "В нижнем ряду должна остаться хотя бы одна кнопка", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (draft.removeAction(selectedRow, selectedIndex)) {
+                    selectedRow = -1;
+                    selectedIndex = -1;
+                    pickerMode = PICKER_NONE;
+                    callbacks.onDraftChanged();
+                }
+            });
+            addWithMargin(ctrlRow, delBtn, 0, VoicePanelTheme.dp(ctx, 34), 1.2f, 0, ctx);
+
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.bottomMargin = VoicePanelTheme.dp(ctx, 8);
+            body.addView(ctrlRow, clp);
+        } else {
+            TextView hint = new TextView(ctx);
+            hint.setText("Нажмите на кнопку на панели выше, чтобы двигать или заменить её, либо добавьте новую:");
+            hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            hint.setTextColor(p.subCol);
+            hint.setPadding(VoicePanelTheme.dp(ctx, 2), 0, VoicePanelTheme.dp(ctx, 2), VoicePanelTheme.dp(ctx, 6));
+            body.addView(hint);
+        }
+
+        // Quick Add row buttons so user can always add even into an empty Row 1
+        LinearLayout quickAdd = new LinearLayout(ctx);
+        quickAdd.setOrientation(LinearLayout.HORIZONTAL);
+        boolean canAddR1 = draft.row1.size() < VoicePanelConfig.MAX_ROW_ACTIONS;
+        boolean canAddR2 = draft.row2.size() < VoicePanelConfig.MAX_ROW_ACTIONS;
+
+        TextView addR1 = makeSmallControl(ctx, "+ В ряд 1 (" + draft.row1.size() + "/6)",
+                canAddR1, pickerMode == PICKER_ADD && pickerTargetRow == 0, p);
+        addR1.setOnClickListener(v -> {
+            if (!canAddR1) return;
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            draft.showToolsRow = true;
+            selectedRow = -1;
+            selectedIndex = -1;
+            pickerMode = (pickerMode == PICKER_ADD && pickerTargetRow == 0) ? PICKER_NONE : PICKER_ADD;
+            pickerTargetRow = 0;
+            callbacks.onDraftChanged();
+        });
+        addWithMargin(quickAdd, addR1, 0, VoicePanelTheme.dp(ctx, 32), 1f, 6, ctx);
+
+        TextView addR2 = makeSmallControl(ctx, "+ В ряд 2 (" + draft.row2.size() + "/6)",
+                canAddR2, pickerMode == PICKER_ADD && pickerTargetRow == 1, p);
+        addR2.setOnClickListener(v -> {
+            if (!canAddR2) return;
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            selectedRow = -1;
+            selectedIndex = -1;
+            pickerMode = (pickerMode == PICKER_ADD && pickerTargetRow == 1) ? PICKER_NONE : PICKER_ADD;
+            pickerTargetRow = 1;
+            callbacks.onDraftChanged();
+        });
+        addWithMargin(quickAdd, addR2, 0, VoicePanelTheme.dp(ctx, 32), 1f, 0, ctx);
+
+        LinearLayout.LayoutParams qalp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qalp.bottomMargin = VoicePanelTheme.dp(ctx, 6);
+        body.addView(quickAdd, qalp);
+
+        // Action library grid (3 columns) when adding or replacing
+        if (pickerMode != PICKER_NONE) {
+            String title = pickerMode == PICKER_ADD
+                    ? "Выберите кнопку для ряда " + (pickerTargetRow + 1) + ":"
+                    : "Выберите замену:";
+            body.addView(makeSectionLabel(ctx, title, p.fgCol));
+
+            List<String> targetRow = draft.getRow(pickerTargetRow);
+            int cols = 3;
+            VoicePanelConfig.ActionMeta[] actions = VoicePanelConfig.ALL_ACTIONS;
+            for (int i = 0; i < actions.length; i += cols) {
+                LinearLayout gridRow = new LinearLayout(ctx);
+                gridRow.setOrientation(LinearLayout.HORIZONTAL);
+                for (int c = 0; c < cols; c++) {
+                    int idx = i + c;
+                    if (idx >= actions.length) {
+                        gridRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
+                        continue;
+                    }
+                    final VoicePanelConfig.ActionMeta meta = actions[idx];
+                    boolean alreadyInRow = targetRow.contains(meta.id);
+                    TextView chip = new TextView(ctx);
+                    chip.setText(alreadyInRow ? "\u2713 " + meta.shortLabel : meta.shortLabel);
+                    chip.setContentDescription("Библиотека: " + meta.label);
+                    chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                    chip.setSingleLine(true);
+                    chip.setEllipsize(TextUtils.TruncateAt.END);
+                    chip.setGravity(Gravity.CENTER);
+                    chip.setTypeface(alreadyInRow ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
+                    chip.setTextColor(alreadyInRow ? p.subCol : p.fgCol);
+                    chip.setAlpha(alreadyInRow ? 0.55f : 1f);
+                    chip.setPadding(VoicePanelTheme.dp(ctx, 4), VoicePanelTheme.dp(ctx, 6),
+                            VoicePanelTheme.dp(ctx, 4), VoicePanelTheme.dp(ctx, 6));
+                    chip.setClickable(!alreadyInRow);
+                    chip.setFocusable(false);
+                    chip.setBackground(VoicePanelTheme.makeRipplePill(
+                            ctx,
+                            alreadyInRow ? p.previewBgCol : p.editorCardCol,
+                            p.editorStrokeCol, 1, 8, p.rippleCol));
+                    chip.setOnClickListener(v -> {
+                        if (alreadyInRow) return;
+                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        boolean changed;
+                        if (pickerMode == PICKER_ADD) {
+                            changed = draft.addAction(pickerTargetRow, meta.id);
+                            if (changed) {
+                                selectedRow = pickerTargetRow;
+                                selectedIndex = draft.getRow(pickerTargetRow).size() - 1;
+                            }
+                        } else {
+                            changed = draft.replaceAction(selectedRow, selectedIndex, meta.id);
+                        }
+                        if (changed) {
+                            pickerMode = PICKER_NONE;
+                            callbacks.onDraftChanged();
+                        }
+                    });
+                    addWithMargin(gridRow, chip, 0, VoicePanelTheme.dp(ctx, 32), 1f, c < cols - 1 ? 5 : 0, ctx);
+                }
+                LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                glp.bottomMargin = VoicePanelTheme.dp(ctx, 5);
+                body.addView(gridRow, glp);
+            }
+        }
+    }
+
+    private void buildBlocksTab(Context ctx, LinearLayout body, VoicePanelTheme.Palette p) {
+        // Height preset
+        body.addView(makeSectionLabel(ctx, "Высота панели", p.subCol));
+        body.addView(makeSegmentedRow(ctx,
+                VoicePanelConfig.HEIGHT_IDS,
+                new String[]{"Компактная", "Стандартная", "Высокая"},
+                draft.heightPreset,
+                p,
+                val -> {
+                    draft.heightPreset = val;
+                    draft.markCustom();
+                    callbacks.onDraftChanged();
+                }));
+
+        // Pause position & size side by side
+        body.addView(makeSectionLabel(ctx, "Кнопка паузы: позиция", p.subCol));
+        body.addView(makeSegmentedRow(ctx,
+                VoicePanelConfig.PAUSE_POS_IDS,
+                new String[]{"Слева", "По центру", "Справа"},
+                draft.pausePosition,
+                p,
+                val -> {
+                    draft.pausePosition = val;
+                    draft.markCustom();
+                    callbacks.onDraftChanged();
+                }));
+
+        body.addView(makeSectionLabel(ctx, "Кнопка паузы: размер", p.subCol));
+        body.addView(makeSegmentedRow(ctx,
+                VoicePanelConfig.PAUSE_SIZE_IDS,
+                new String[]{"S", "M", "L"},
+                draft.pauseSize,
+                p,
+                val -> {
+                    draft.pauseSize = val;
+                    draft.markCustom();
+                    callbacks.onDraftChanged();
+                }));
+
+        // Block toggles in 2 compact rows
+        body.addView(makeSectionLabel(ctx, "Видимые блоки", p.subCol));
+
+        LinearLayout tRow1 = new LinearLayout(ctx);
+        tRow1.setOrientation(LinearLayout.HORIZONTAL);
+        addToggleChip(ctx, tRow1, "Верхняя строка", draft.showTopBar, p, 5, () -> {
+            draft.showTopBar = !draft.showTopBar;
+            draft.markCustom();
+            callbacks.onDraftChanged();
+        });
+        addToggleChip(ctx, tRow1, "Статус", draft.showStatus, p, 5, () -> {
+            draft.showStatus = !draft.showStatus;
+            draft.markCustom();
+            callbacks.onDraftChanged();
+        });
+        addToggleChip(ctx, tRow1, "Волна", draft.showWaveform, p, 0, () -> {
+            draft.showWaveform = !draft.showWaveform;
+            draft.markCustom();
+            callbacks.onDraftChanged();
+        });
+        LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r1Lp.bottomMargin = VoicePanelTheme.dp(ctx, 5);
+        body.addView(tRow1, r1Lp);
+
+        LinearLayout tRow2 = new LinearLayout(ctx);
+        tRow2.setOrientation(LinearLayout.HORIZONTAL);
+        addToggleChip(ctx, tRow2, "Таймер", draft.showTimer, p, 5, () -> {
+            draft.showTimer = !draft.showTimer;
+            draft.markCustom();
+            callbacks.onDraftChanged();
+        });
+        addToggleChip(ctx, tRow2, "Ряд инструментов", draft.showToolsRow, p, 0, () -> {
+            draft.showToolsRow = !draft.showToolsRow;
+            draft.markCustom();
+            callbacks.onDraftChanged();
+        });
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r2Lp.bottomMargin = VoicePanelTheme.dp(ctx, 4);
+        body.addView(tRow2, r2Lp);
+
+        if (!draft.showTopBar) {
+            TextView tip = new TextView(ctx);
+            tip.setText("Верхняя строка скрыта: для возврата в редактор удерживайте фон панели.");
+            tip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+            tip.setTextColor(p.subCol);
+            tip.setPadding(VoicePanelTheme.dp(ctx, 2), VoicePanelTheme.dp(ctx, 2), 0, 0);
+            body.addView(tip);
+        }
+    }
+
+    private void buildStyleTab(Context ctx, LinearLayout body, VoicePanelTheme.Palette p) {
+        // 4 Presets in 2x2 grid
+        body.addView(makeSectionLabel(ctx, "Стартовые пресеты", p.subCol));
+        for (int row = 0; row < 2; row++) {
+            LinearLayout prRow = new LinearLayout(ctx);
+            prRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int col = 0; col < 2; col++) {
+                final String presetId = VoicePanelConfig.PRESET_IDS[row * 2 + col];
+                boolean active = presetId.equals(draft.presetId);
+                TextView btn = new TextView(ctx);
+                btn.setText(VoicePanelConfig.getPresetLabel(presetId));
+                btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                btn.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                btn.setTextColor(active ? Color.WHITE : p.fgCol);
+                btn.setGravity(Gravity.CENTER);
+                btn.setSingleLine(true);
+                btn.setClickable(true);
+                btn.setFocusable(false);
+                btn.setBackground(VoicePanelTheme.makeRipplePill(
+                        ctx,
+                        active ? p.accentFill : p.editorCardCol,
+                        active ? p.accentFill : p.editorStrokeCol,
+                        1, 9, p.rippleCol));
+                btn.setOnClickListener(v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    draft = VoicePanelConfig.fromPreset(presetId);
+                    selectedRow = -1;
+                    selectedIndex = -1;
+                    pickerMode = PICKER_NONE;
+                    callbacks.onDraftChanged();
+                });
+                addWithMargin(prRow, btn, 0, VoicePanelTheme.dp(ctx, 32), 1f, col == 0 ? 6 : 0, ctx);
+            }
+            LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            prLp.bottomMargin = VoicePanelTheme.dp(ctx, 6);
+            body.addView(prRow, prLp);
+        }
+
+        // Surface style
+        body.addView(makeSectionLabel(ctx, "Стиль поверхности", p.subCol));
+        body.addView(makeSegmentedRow(ctx,
+                VoicePanelConfig.SURFACE_IDS,
+                new String[]{"Карточка", "Жидкое стекло", "Капсула"},
+                draft.surfaceStyle,
+                p,
+                val -> {
+                    draft.surfaceStyle = val;
+                    draft.markCustom();
+                    callbacks.onDraftChanged();
+                }));
+
+        // Accent colors (2 rows x 3 chips with color dots)
+        body.addView(makeSectionLabel(ctx, "Акцентный цвет", p.subCol));
+        for (int row = 0; row < 2; row++) {
+            LinearLayout acRow = new LinearLayout(ctx);
+            acRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int col = 0; col < 3; col++) {
+                final String accentId = VoicePanelConfig.ACCENT_IDS[row * 3 + col];
+                boolean active = accentId.equals(draft.accentColor);
+
+                LinearLayout chip = new LinearLayout(ctx);
+                chip.setOrientation(LinearLayout.HORIZONTAL);
+                chip.setGravity(Gravity.CENTER);
+                chip.setPadding(VoicePanelTheme.dp(ctx, 6), VoicePanelTheme.dp(ctx, 5),
+                        VoicePanelTheme.dp(ctx, 6), VoicePanelTheme.dp(ctx, 5));
+                chip.setClickable(true);
+                chip.setFocusable(false);
+                chip.setBackground(VoicePanelTheme.makeRipplePill(
+                        ctx,
+                        active ? p.accentSoft : p.editorCardCol,
+                        active ? p.accentFill : p.editorStrokeCol,
+                        active ? 2 : 1, 9, p.rippleCol));
+
+                View dot = new View(ctx);
+                GradientDrawable dotBg = new GradientDrawable();
+                dotBg.setShape(GradientDrawable.OVAL);
+                dotBg.setColor(VoicePanelTheme.accentSwatchColor(accentId));
+                dot.setBackground(dotBg);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                        VoicePanelTheme.dp(ctx, 10), VoicePanelTheme.dp(ctx, 10));
+                dlp.rightMargin = VoicePanelTheme.dp(ctx, 5);
+                chip.addView(dot, dlp);
+
+                TextView lbl = new TextView(ctx);
+                lbl.setText(VoicePanelConfig.getAccentLabel(accentId));
+                lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                lbl.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                lbl.setTextColor(p.fgCol);
+                lbl.setSingleLine(true);
+                lbl.setEllipsize(TextUtils.TruncateAt.END);
+                chip.addView(lbl);
+
+                chip.setOnClickListener(v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    draft.accentColor = accentId;
+                    draft.markCustom();
+                    callbacks.onDraftChanged();
+                });
+                addWithMargin(acRow, chip, 0, VoicePanelTheme.dp(ctx, 32), 1f, col < 2 ? 5 : 0, ctx);
+            }
+            LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            acLp.bottomMargin = VoicePanelTheme.dp(ctx, 5);
+            body.addView(acRow, acLp);
+        }
+    }
+
+    private interface StringCallback {
+        void onSelect(String value);
+    }
+
+    private View makeSegmentedRow(Context ctx, String[] ids, String[] labels, String current,
+                                  VoicePanelTheme.Palette p, StringCallback cb) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < ids.length; i++) {
+            final String id = ids[i];
+            boolean active = id.equals(current);
+            TextView tv = new TextView(ctx);
+            tv.setText(labels[i]);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            tv.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tv.setTextColor(active ? Color.WHITE : p.fgCol);
+            tv.setGravity(Gravity.CENTER);
+            tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setClickable(true);
+            tv.setFocusable(false);
+            tv.setBackground(VoicePanelTheme.makeRipplePill(
+                    ctx,
+                    active ? p.accentFill : p.editorCardCol,
+                    active ? p.accentFill : p.editorStrokeCol,
+                    1, 9, p.rippleCol));
+            tv.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                cb.onSelect(id);
+            });
+            addWithMargin(row, tv, 0, VoicePanelTheme.dp(ctx, 30), 1f, i < ids.length - 1 ? 5 : 0, ctx);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = VoicePanelTheme.dp(ctx, 7);
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    private void addToggleChip(Context ctx, LinearLayout row, String label, boolean on,
+                               VoicePanelTheme.Palette p, int rightMarginDp, Runnable onToggle) {
+        TextView tv = new TextView(ctx);
+        tv.setText((on ? "\u2713 " : "") + label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        tv.setTextColor(on ? p.accentFill : p.subCol);
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setPadding(VoicePanelTheme.dp(ctx, 6), 0, VoicePanelTheme.dp(ctx, 6), 0);
+        tv.setClickable(true);
+        tv.setFocusable(false);
+        tv.setBackground(VoicePanelTheme.makeRipplePill(
+                ctx,
+                on ? p.accentSoft : p.editorCardCol,
+                on ? p.accentFill : p.editorStrokeCol,
+                1, 9, p.rippleCol));
+        tv.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            onToggle.run();
+        });
+        addWithMargin(row, tv, 0, VoicePanelTheme.dp(ctx, 30), 1f, rightMarginDp, ctx);
+    }
+
+    private TextView makeSectionLabel(Context ctx, String text, int color) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(color);
+        tv.setPadding(VoicePanelTheme.dp(ctx, 2), VoicePanelTheme.dp(ctx, 2),
+                VoicePanelTheme.dp(ctx, 2), VoicePanelTheme.dp(ctx, 4));
+        return tv;
+    }
+
+    private TextView makeSmallControl(Context ctx, String text, boolean enabled, boolean highlighted,
+                                      VoicePanelTheme.Palette p) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(highlighted ? Color.WHITE : (enabled ? p.fgCol : p.subCol));
+        tv.setAlpha(enabled ? 1f : 0.45f);
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setClickable(true);
+        tv.setFocusable(false);
+        tv.setBackground(VoicePanelTheme.makeRipplePill(
+                ctx,
+                highlighted ? p.accentFill : p.editorCardCol,
+                highlighted ? p.accentFill : p.editorStrokeCol,
+                1, 8, p.rippleCol));
+        return tv;
+    }
+
+    private TextView makeFooterBtn(Context ctx, String text, int fill, int stroke, int fg, int ripple) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(fg);
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        tv.setClickable(true);
+        tv.setFocusable(false);
+        tv.setBackground(VoicePanelTheme.makeRipplePill(ctx, fill, stroke, 1, 10, ripple));
+        return tv;
+    }
+
+    private void addWithMargin(LinearLayout parent, View child, int width, int height,
+                               float weight, int rightMarginDp, Context ctx) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, height, weight);
+        if (rightMarginDp > 0) lp.rightMargin = VoicePanelTheme.dp(ctx, rightMarginDp);
+        parent.addView(child, lp);
+    }
+}

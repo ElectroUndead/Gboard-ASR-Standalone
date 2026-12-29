@@ -14,8 +14,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
@@ -110,7 +112,11 @@ public final class VoiceRuntime {
             InputMethodService ims = (InputMethodService) imsObj;
             sImsRef = new WeakReference<>(ims);
             seedAppContext(ims);
-            preloadModelIfNeeded(ims.getApplicationContext());
+            if (sRecording.get()) {
+                VoiceDictationOverlay.reattachIfActive(ims);
+            } else {
+                preloadModelIfNeeded(ims.getApplicationContext());
+            }
         }
     }
 
@@ -200,6 +206,20 @@ public final class VoiceRuntime {
         if (ims != null) {
             VoiceDictationOverlay.setPaused(ims, nowPaused, sElapsedMs);
         }
+    }
+
+    public static void setPausedFromOverlay(boolean paused) {
+        if (!sRecording.get()) return;
+        if (sPaused.get() == paused) return;
+        sPaused.set(paused);
+        InputMethodService ims = sImsRef.get();
+        if (ims != null) {
+            VoiceDictationOverlay.setPaused(ims, paused, sElapsedMs);
+        }
+    }
+
+    public static long getElapsedMs() {
+        return sElapsedMs;
     }
 
     public static void stopDictationFromOverlay() {
@@ -483,6 +503,197 @@ public final class VoiceRuntime {
             ic.commitText("\n", 1);
             sSessionCommittedChars.addAndGet(1);
         } catch (Throwable ignored) {}
+    }
+
+    public static void pasteFromOverlay() {
+        InputMethodService ims = sImsRef.get();
+        if (ims == null) return;
+        try {
+            ClipboardManager cm = (ClipboardManager) ims.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) {
+                VoiceDictationOverlay.setStatus(ims, "Буфер пуст");
+                return;
+            }
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) {
+                VoiceDictationOverlay.setStatus(ims, "Буфер пуст");
+                return;
+            }
+            CharSequence raw = clip.getItemAt(0).coerceToText(ims);
+            String text = raw == null ? "" : raw.toString();
+            if (text.isEmpty()) {
+                VoiceDictationOverlay.setStatus(ims, "Буфер пуст");
+                return;
+            }
+            requestPhraseBufferReset();
+            if (!sDirectEditorInsert) {
+                sModalCommittedPrefix = joinModalText(buildModalDisplayText(), text);
+                sModalCurrentPartial = "";
+                VoiceDictationOverlay.updateTranscript(ims, sModalCommittedPrefix);
+                VoiceDictationOverlay.setStatus(ims, "Вставлено");
+                return;
+            }
+            InputConnection ic = ims.getCurrentInputConnection();
+            if (ic == null) return;
+            promoteActiveDirectPhrase();
+            ic.beginBatchEdit();
+            try {
+                ic.finishComposingText();
+                ic.commitText(text, 1);
+            } finally {
+                ic.endBatchEdit();
+            }
+            sSessionCommittedChars.addAndGet(text.length());
+            VoiceDictationOverlay.setStatus(ims, "Вставлено");
+        } catch (Throwable ignored) {}
+    }
+
+    public static void insertPunctuationFromOverlay(String punct) {
+        InputMethodService ims = sImsRef.get();
+        if (ims == null || punct == null || punct.isEmpty()) return;
+        String token = punct.trim();
+        if (token.isEmpty()) return;
+        String suffix = token + " ";
+        try {
+            requestPhraseBufferReset();
+            if (!sDirectEditorInsert) {
+                String current = buildModalDisplayText();
+                while (current.endsWith(" ")) {
+                    current = current.substring(0, current.length() - 1);
+                }
+                sModalCommittedPrefix = current + suffix;
+                sModalCurrentPartial = "";
+                VoiceDictationOverlay.updateTranscript(ims, sModalCommittedPrefix);
+                return;
+            }
+            InputConnection ic = ims.getCurrentInputConnection();
+            if (ic == null) return;
+            promoteActiveDirectPhrase();
+            ic.beginBatchEdit();
+            try {
+                ic.finishComposingText();
+                CharSequence before = ic.getTextBeforeCursor(2, 0);
+                if (before != null && before.length() > 0 && before.charAt(before.length() - 1) == ' ') {
+                    ic.deleteSurroundingText(1, 0);
+                    int cur = sSessionCommittedChars.get();
+                    sSessionCommittedChars.set(Math.max(0, cur - 1));
+                }
+                ic.commitText(suffix, 1);
+            } finally {
+                ic.endBatchEdit();
+            }
+            sSessionCommittedChars.addAndGet(suffix.length());
+        } catch (Throwable ignored) {}
+    }
+
+    public static void sendEditorActionFromOverlay() {
+        InputMethodService ims = sImsRef.get();
+        if (ims == null) return;
+        try {
+            String modalText = !sDirectEditorInsert ? buildModalDisplayText().trim() : "";
+            if (!sDirectEditorInsert && modalText.isEmpty() && sRecording.get()
+                    && !VoiceSettings.isStreamMode(ims)) {
+                // Non-stream modal recording with un-transcribed audio: transcribe instead of dropping audio.
+                stopDictationFromOverlay();
+                return;
+            }
+            InputConnection ic = ims.getCurrentInputConnection();
+            if (ic != null) {
+                if (sDirectEditorInsert) {
+                    promoteActiveDirectPhrase();
+                }
+                ic.finishComposingText();
+                if (!modalText.isEmpty()) {
+                    ic.commitText(modalText, 1);
+                    VoiceSettings.addHistoryEntry(ims, modalText);
+                }
+            }
+            sChunkEpoch.incrementAndGet();
+            sModalCommittedPrefix = "";
+            sModalCurrentPartial = "";
+            if (sRecording.get()) {
+                stopAndTranscribe(true, "overlay_send");
+            }
+            VoiceDictationOverlay.dismiss(ims);
+            if (ic != null) {
+                EditorInfo info = ims.getCurrentInputEditorInfo();
+                int action = info != null ? (info.imeOptions & EditorInfo.IME_MASK_ACTION) : EditorInfo.IME_ACTION_NONE;
+                boolean handled = false;
+                if (action == EditorInfo.IME_ACTION_SEND
+                        || action == EditorInfo.IME_ACTION_SEARCH
+                        || action == EditorInfo.IME_ACTION_GO
+                        || action == EditorInfo.IME_ACTION_DONE
+                        || action == EditorInfo.IME_ACTION_NEXT) {
+                    handled = ic.performEditorAction(action);
+                }
+                if (!handled) {
+                    ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER));
+                    ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER));
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static String[][] getLanguageChoicesForOverlay(Context ctx) {
+        if (ctx == null) return new String[0][0];
+        String provider = VoiceSettings.getProvider(ctx);
+        if (VoiceSettings.PROVIDER_GIGAAM_DEV.equals(provider)
+                && VoiceSettings.isMultilingualVariant(VoiceSettings.getModelVariant(ctx))) {
+            String[][] out = new String[VoiceModelManager.MULTILINGUAL_LANGUAGES.length][3];
+            for (int i = 0; i < VoiceModelManager.MULTILINGUAL_LANGUAGES.length; i++) {
+                String code = VoiceModelManager.MULTILINGUAL_LANGUAGES[i][0];
+                String label = VoiceModelManager.MULTILINGUAL_LANGUAGES[i][1];
+                String shortCode = VoiceSettings.GIGAAM_MULTI_LANG_AUTO.equals(code) ? "Авто" : code.toUpperCase();
+                out[i] = new String[]{code, shortCode, label};
+            }
+            return out;
+        }
+        if (VoiceSettings.PROVIDER_TINYASR.equals(provider)) {
+            TinyAsrModelManager.ModelPack pack = TinyAsrModelManager.findPack(VoiceSettings.getTinyAsrPack(ctx));
+            String[][] out = new String[pack.languages.length][3];
+            for (int i = 0; i < pack.languages.length; i++) {
+                String code = pack.languages[i];
+                String label = i < pack.languageLabels.length ? pack.languageLabels[i] : code;
+                out[i] = new String[]{code, code.toUpperCase(), label};
+            }
+            return out;
+        }
+        return new String[0][0];
+    }
+
+    public static String getCurrentLanguageCodeForOverlay(Context ctx) {
+        if (ctx == null) return "";
+        String provider = VoiceSettings.getProvider(ctx);
+        if (VoiceSettings.PROVIDER_GIGAAM_DEV.equals(provider)
+                && VoiceSettings.isMultilingualVariant(VoiceSettings.getModelVariant(ctx))) {
+            String eff = VoiceModelManager.resolveMultilingualEffectiveLanguage(ctx);
+            return eff.isEmpty() ? "авто" : eff;
+        }
+        if (VoiceSettings.PROVIDER_TINYASR.equals(provider)) {
+            return TinyAsrModelManager.resolveEffectiveLanguage(ctx);
+        }
+        return "";
+    }
+
+    public static void setLanguageFromOverlay(String langCode) {
+        Context ctx = getAppContext();
+        if (ctx == null || langCode == null || langCode.isEmpty()) return;
+        String provider = VoiceSettings.getProvider(ctx);
+        InputMethodService ims = sImsRef.get();
+        if (VoiceSettings.PROVIDER_GIGAAM_DEV.equals(provider)
+                && VoiceSettings.isMultilingualVariant(VoiceSettings.getModelVariant(ctx))) {
+            VoiceSettings.setGigaAmMultiLanguage(ctx, langCode);
+            if (ims != null) {
+                VoiceDictationOverlay.refreshLiveHeader(ims);
+                VoiceDictationOverlay.setStatus(ims, "Язык: " + VoiceModelManager.getMultilingualLanguageLabel(langCode));
+            }
+        } else if (VoiceSettings.PROVIDER_TINYASR.equals(provider)) {
+            VoiceSettings.setTinyAsrLanguage(ctx, langCode);
+            if (ims != null) {
+                VoiceDictationOverlay.refreshLiveHeader(ims);
+                VoiceDictationOverlay.setStatus(ims, "Язык TinyASR: " + langCode);
+            }
+        }
     }
 
     public static void deleteLastWordFromOverlay() {

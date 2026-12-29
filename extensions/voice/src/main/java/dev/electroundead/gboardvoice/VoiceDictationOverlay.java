@@ -4,31 +4,39 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.graphics.Canvas;
+import android.util.DisplayMetrics;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.WindowInsets;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Dynamic Gboard ASR dictation modal with live in-panel customization editor.
+ * Preserves the lightweight compact spacebar push-to-talk overlay unchanged.
+ */
 public final class VoiceDictationOverlay {
     private static final String TAG_MODAL = "gigaam_dictation_modal";
     private static final String TAG_TITLE = "gigaam_dictation_title";
@@ -41,11 +49,26 @@ public final class VoiceDictationOverlay {
     private static final String TAG_PAUSE_BOX = "gigaam_dictation_pause_box";
     private static final String TAG_PAUSE_ICON = "gigaam_dictation_pause_icon";
     private static final String TAG_COPY_BTN = "gigaam_dictation_copy_btn";
+    private static final String TAG_LANG_BTN = "gigaam_dictation_lang_btn";
     private static final String TAG_PTT_HINT = "gigaam_dictation_ptt_hint";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
-    private static final int COLOR_REC_RED = 0xFFEF4444;
-    private static final int COLOR_DONE_BLUE = 0xFF2563EB;
+    private static boolean sStreamMode = false;
+    private static boolean sLocalStreamSupported = false;
+    private static boolean sDirectEditorInsert = false;
+    private static boolean sPaused = false;
+    private static long sElapsedMs = 0L;
+    private static String sStatusText = "";
+    private static String sTranscriptText = "";
+    private static boolean sEditMode = false;
+    private static VoicePanelEditorController sEditorController = null;
+    private static PopupWindow sActivePopup = null;
+    private static View sPopupHost = null;
+    private static View.OnAttachStateChangeListener sHostDetachListener = null;
+    private static View.OnLayoutChangeListener sHostLayoutListener = null;
+    private static Runnable sPendingReattachRunnable = null;
+    private static int sRenderedOrientation = Configuration.ORIENTATION_UNDEFINED;
+    private static int sRenderedWidthPx = 0;
 
     private VoiceDictationOverlay() {}
 
@@ -58,7 +81,8 @@ public final class VoiceDictationOverlay {
     }
 
     public static void show(InputMethodService ims, boolean streamMode, boolean localStreamSupported, boolean pushToTalk) {
-        show(ims, streamMode, localStreamSupported, localStreamSupported && VoiceSettings.isDirectEditorInsert(ims), pushToTalk);
+        show(ims, streamMode, localStreamSupported,
+                localStreamSupported && VoiceSettings.isDirectEditorInsert(ims), pushToTalk);
     }
 
     public static void show(
@@ -70,442 +94,986 @@ public final class VoiceDictationOverlay {
         if (ims == null) return;
         MAIN.post(() -> {
             try {
-                Dialog window = ims.getWindow();
-                if (window == null || window.getWindow() == null) return;
-                View decorView = window.getWindow().getDecorView();
-                if (!(decorView instanceof ViewGroup)) return;
-                ViewGroup decor = (ViewGroup) decorView;
-                View existing = decor.findViewWithTag(TAG_MODAL);
-                if (existing != null && existing.getParent() instanceof ViewGroup) {
-                    ((ViewGroup) existing.getParent()).removeView(existing);
-                }
-                FrameLayout host = findBestFrameHost(decor);
-                if (host == null) return;
-
                 if (pushToTalk) {
+                    sEditMode = false;
+                    sEditorController = null;
+                    dismissActivePopup();
+                    Dialog window = ims.getWindow();
+                    if (window == null || window.getWindow() == null) return;
+                    View decorView = window.getWindow().getDecorView();
+                    if (!(decorView instanceof ViewGroup)) return;
+                    ViewGroup decor = (ViewGroup) decorView;
+                    removeExistingModal(decor);
+                    FrameLayout host = findBestFrameHost(decor);
+                    if (host == null) return;
                     showCompactPushToTalk(ims, host, streamMode && localStreamSupported);
                     return;
                 }
 
+                sStreamMode = streamMode;
+                sLocalStreamSupported = localStreamSupported;
+                sDirectEditorInsert = directEditorInsert;
+                sPaused = VoiceRuntime.isPaused();
+                sElapsedMs = VoiceRuntime.getElapsedMs();
+                sTranscriptText = "";
+                sStatusText = !directEditorInsert ? "Слушаю…" : "Говорите…";
+                sEditMode = false;
+                sEditorController = null;
+                renderDynamicModal(ims, VoiceSettings.getPanelConfig(ims));
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public static void refreshLiveHeader(InputMethodService ims) {
+        if (ims == null) return;
+        MAIN.post(() -> {
+            try {
+                View modal = findModal(ims);
+                if (modal == null) return;
                 String provider = VoiceSettings.getProvider(ims);
-                String engineName = formatProviderShort(ims, provider);
-                boolean dark = isDark(ims);
-                int bgCol = dark ? 0xF716181F : 0xF7F4F6FA;
-                int cardCol = dark ? 0xFF232631 : 0xFFFFFFFF;
-                int strokeCol = dark ? 0xFF313545 : 0xFFD6DCE6;
-                int fgCol = dark ? 0xFFF8FAFC : 0xFF111827;
-                int subCol = dark ? 0xFF9CA3AF : 0xFF4B5563;
-                int previewBgCol = dark ? 0xFF1D202A : 0xFFEBF0F7;
-
-                FrameLayout modal = new FrameLayout(ims);
-                modal.setTag(TAG_MODAL);
-                modal.setClickable(false);
-                modal.setFocusable(false);
-                modal.setElevation(dp(ims, 24));
-
-                LinearLayout root = new LinearLayout(ims);
-                root.setOrientation(LinearLayout.VERTICAL);
-                root.setClickable(true);
-                root.setFocusable(false);
-                final int basePadH = dp(ims, 14);
-                final int basePadTop = dp(ims, 10);
-                final int basePadBottom = dp(ims, 10);
-                int bottomInset = resolveBottomNavInset(ims, decor, host);
-                root.setPadding(basePadH, basePadTop, basePadH, basePadBottom + bottomInset);
-
-                GradientDrawable rootBg = new GradientDrawable();
-                rootBg.setColor(bgCol);
-                float r = dp(ims, 18);
-                rootBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-                rootBg.setStroke(dp(ims, 1), strokeCol);
-                root.setBackground(rootBg);
-                root.setElevation(dp(ims, 12));
-
-                // 1. Top bar: engine pill | mode pill | insert target pill | spacer | timer | close
-                LinearLayout topBar = new LinearLayout(ims);
-                topBar.setOrientation(LinearLayout.HORIZONTAL);
-                topBar.setGravity(Gravity.CENTER_VERTICAL);
-
-                HorizontalScrollView switcherScroll = new HorizontalScrollView(ims);
-                switcherScroll.setHorizontalScrollBarEnabled(false);
-                switcherScroll.setVisibility(View.GONE);
-                LinearLayout switcherRow = new LinearLayout(ims);
-                switcherRow.setOrientation(LinearLayout.HORIZONTAL);
-                switcherRow.setGravity(Gravity.CENTER_VERTICAL);
-                switcherRow.setPadding(0, dp(ims, 6), 0, dp(ims, 2));
-
-                java.util.List<String[]> quickProviders = new java.util.ArrayList<>();
-                if (VoiceFeatures.hasGigaAmEngine(ims)) {
-                    quickProviders.add(new String[]{VoiceSettings.PROVIDER_GIGAAM_DEV, "GigaAM"});
+                View title = modal.findViewWithTag(TAG_TITLE);
+                if (title instanceof TextView) {
+                    ((TextView) title).setText(formatProviderShort(ims, provider) + " \u25be");
                 }
-                if (VoiceFeatures.hasTinyAsrEngine(ims)) {
-                    quickProviders.add(new String[]{VoiceSettings.PROVIDER_TINYASR, "TinyASR"});
+                View langBtn = modal.findViewWithTag(TAG_LANG_BTN);
+                if (langBtn instanceof TextView) {
+                    ((TextView) langBtn).setText(formatLanguageButtonLabel(ims));
                 }
-                quickProviders.add(new String[]{VoiceSettings.PROVIDER_ELEVENLABS, "ElevenLabs"});
-                quickProviders.add(new String[]{VoiceSettings.PROVIDER_DEEPGRAM, "Deepgram"});
-                quickProviders.add(new String[]{VoiceSettings.PROVIDER_GROQ, "Groq"});
-                for (int i = 0; i < quickProviders.size(); i++) {
-                    final String pid = quickProviders.get(i)[0];
-                    boolean active = pid.equals(provider);
-                    TextView chip = new TextView(ims);
-                    chip.setText(quickProviders.get(i)[1]);
-                    chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-                    chip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                    chip.setTextColor(active ? Color.WHITE : fgCol);
-                    chip.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
-                    chip.setClickable(true);
-                    chip.setFocusable(false);
-                    chip.setBackground(pill(ims, active ? COLOR_REC_RED : cardCol,
-                            active ? COLOR_REC_RED : strokeCol, 12));
-                    chip.setOnClickListener(v -> {
-                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                        switcherScroll.setVisibility(View.GONE);
-                        VoiceRuntime.switchProviderFromOverlay(pid);
-                    });
-                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    clp.rightMargin = dp(ims, 6);
-                    switcherRow.addView(chip, clp);
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private static void enterEditMode(InputMethodService ims) {
+        if (ims == null || sEditMode) return;
+        VoiceRuntime.setPausedFromOverlay(true);
+        sPaused = true;
+        sStatusText = "На паузе · Редактор панели";
+        sEditMode = true;
+        VoicePanelConfig current = VoiceSettings.getPanelConfig(ims);
+        sEditorController = new VoicePanelEditorController(current, new VoicePanelEditorController.Callbacks() {
+            @Override
+            public void onDraftChanged() {
+                if (sEditMode && sEditorController != null) {
+                    renderDynamicModal(ims, sEditorController.getDraft());
                 }
+            }
 
-                TextView gearChip = new TextView(ims);
-                gearChip.setText("\u2699 Настройки");
-                gearChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-                gearChip.setTextColor(subCol);
-                gearChip.setPadding(dp(ims, 9), dp(ims, 5), dp(ims, 9), dp(ims, 5));
-                gearChip.setClickable(true);
-                gearChip.setFocusable(false);
-                gearChip.setBackground(pill(ims, cardCol, strokeCol, 12));
-                gearChip.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    VoiceRuntime.openSettingsFromOverlay();
-                });
-                switcherRow.addView(gearChip, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                switcherScroll.addView(switcherRow, new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+            @Override
+            public void onSave(VoicePanelConfig config) {
+                VoiceSettings.setPanelConfig(ims, config);
+                sEditMode = false;
+                sEditorController = null;
+                sStatusText = sPaused ? "На паузе" : "Слушаю…";
+                renderDynamicModal(ims, VoiceSettings.getPanelConfig(ims));
+                Toast.makeText(ims, "Панель диктовки сохранена", Toast.LENGTH_SHORT).show();
+            }
 
-                TextView enginePill = new TextView(ims);
-                enginePill.setTag(TAG_TITLE);
-                enginePill.setText(engineName + " \u25be");
-                enginePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-                enginePill.setTextColor(fgCol);
-                enginePill.setTypeface(Typeface.DEFAULT_BOLD);
-                enginePill.setSingleLine(true);
-                enginePill.setEllipsize(TextUtils.TruncateAt.END);
-                enginePill.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
-                enginePill.setBackground(pill(ims, cardCol, strokeCol, 12));
-                enginePill.setClickable(true);
-                enginePill.setFocusable(false);
-                enginePill.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    if (switcherScroll.getVisibility() == View.VISIBLE) {
-                        switcherScroll.setVisibility(View.GONE);
-                        enginePill.setText(engineName + " \u25be");
-                    } else {
-                        switcherScroll.setVisibility(View.VISIBLE);
-                        enginePill.setText(engineName + " \u25b4");
+            @Override
+            public void onCancel() {
+                sEditMode = false;
+                sEditorController = null;
+                sStatusText = sPaused ? "На паузе" : "Слушаю…";
+                renderDynamicModal(ims, VoiceSettings.getPanelConfig(ims));
+            }
+        });
+        renderDynamicModal(ims, sEditorController.getDraft());
+    }
+
+    private static void renderDynamicModal(InputMethodService ims, VoicePanelConfig cfg) {
+        Dialog window = ims.getWindow();
+        if (window == null || window.getWindow() == null) return;
+        View decorView = window.getWindow().getDecorView();
+        if (!(decorView instanceof ViewGroup)) return;
+        ViewGroup decor = (ViewGroup) decorView;
+        dismissActivePopup();
+        removeExistingModal(decor);
+        FrameLayout host = findBestFrameHost(decor);
+        if (host == null) return;
+
+        VoicePanelTheme.Palette p = VoicePanelTheme.resolvePalette(ims, cfg);
+        VoicePanelTheme.Dimensions dim = VoicePanelTheme.resolveDimensions(cfg);
+
+        FrameLayout modal = new FrameLayout(ims);
+        modal.setTag(TAG_MODAL);
+        modal.setClickable(false);
+        modal.setFocusable(false);
+
+        LinearLayout outerSheet = new LinearLayout(ims);
+        outerSheet.setOrientation(LinearLayout.VERTICAL);
+        outerSheet.setClickable(sEditMode);
+        outerSheet.setFocusable(false);
+
+        // IME-attached PopupWindow is already positioned above the navigation bar;
+        // adding bottomInset inside it would create double dead space. Fallback host view
+        // still applies resolveBottomNavInset() dynamically via WindowInsets listener.
+        boolean willUsePopup = host.getWindowToken() != null;
+        int bottomInset = willUsePopup ? 0 : resolveBottomNavInset(ims, decor, host);
+
+        DisplayMetrics dm = ims.getResources().getDisplayMetrics();
+        float density = Math.max(1f, dm.density);
+        int widthDp = Math.round(dm.widthPixels / density);
+        int heightDp = Math.round(dm.heightPixels / density);
+        int currentOrientation = ims.getResources().getConfiguration().orientation;
+        boolean landscapeSplit = sEditMode && sEditorController != null
+                && VoicePanelEditorController.isLandscapeSplitDimensions(
+                currentOrientation == Configuration.ORIENTATION_LANDSCAPE, widthDp, heightDp);
+
+        // Live panel card (or live preview card when in edit mode)
+        View panelCard = buildPanelCard(ims, cfg, p, dim, sEditMode,
+                sEditMode ? 0 : bottomInset);
+
+        if (landscapeSplit) {
+            // Landscape 2-column split: live preview on the left, editor dock on the right,
+            // keeping tabs, controls, and [Reset / Cancel / Save] completely visible.
+            outerSheet.setOrientation(LinearLayout.HORIZONTAL);
+            outerSheet.setGravity(Gravity.BOTTOM);
+            outerSheet.setPadding(dp(ims, 8), dp(ims, 4), dp(ims, 8), dp(ims, 6) + bottomInset);
+
+            FrameLayout previewHolder = new FrameLayout(ims);
+            FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardLp.gravity = Gravity.BOTTOM;
+            int splitSideMargin = Math.min(dp(ims, p.sideMarginDp), dp(ims, 10));
+            cardLp.leftMargin = splitSideMargin;
+            cardLp.rightMargin = splitSideMargin;
+            if (p.bottomMarginDp > 0) {
+                cardLp.bottomMargin = dp(ims, Math.min(p.bottomMarginDp, 6));
+            }
+            previewHolder.addView(panelCard, cardLp);
+
+            LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.05f);
+            leftLp.rightMargin = dp(ims, 8);
+            outerSheet.addView(previewHolder, leftLp);
+
+            int landBodyDp = VoicePanelEditorController.computeBodyHeightDp(
+                    true, heightDp, sEditorController.isPickerOpen());
+            View editorDock = sEditorController.buildEditorDock(ims, dp(ims, landBodyDp));
+            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f);
+            outerSheet.addView(editorDock, rightLp);
+        } else {
+            if (sEditMode) {
+                // Keep outerSheet transparent so the preview shows real surface margins,
+                // corner geometry, and frosted Liquid Glass translucency directly over the chat.
+                outerSheet.setPadding(0, dp(ims, 4), 0, 0);
+            }
+
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            int sideMargin = dp(ims, p.sideMarginDp);
+            cardLp.leftMargin = sideMargin;
+            cardLp.rightMargin = sideMargin;
+            if (!sEditMode && p.bottomMarginDp > 0) {
+                cardLp.bottomMargin = dp(ims, p.bottomMarginDp) + bottomInset;
+            }
+            outerSheet.addView(panelCard, cardLp);
+
+            if (sEditMode && sEditorController != null) {
+                int portraitBodyDp = VoicePanelEditorController.computeBodyHeightDp(
+                        false, heightDp, sEditorController.isPickerOpen());
+                View editorDock = sEditorController.buildEditorDock(ims, dp(ims, portraitBodyDp));
+                LinearLayout.LayoutParams dockLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dockLp.topMargin = dp(ims, 8);
+                dockLp.leftMargin = dp(ims, 6);
+                dockLp.rightMargin = dp(ims, 6);
+                dockLp.bottomMargin = dp(ims, 6) + bottomInset;
+                outerSheet.addView(editorDock, dockLp);
+            }
+        }
+
+        FrameLayout.LayoutParams sheetLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        sheetLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        modal.addView(outerSheet, sheetLp);
+
+        // Attach via non-focusable IME child PopupWindow so tall layouts and the live editor
+        // get a full-bounds touchableRegion independent of InputMethodService.onComputeInsets().
+        boolean shownInPopup = false;
+        if (host.getWindowToken() != null) {
+            try {
+                PopupWindow popup = new PopupWindow(
+                        modal,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        false);
+                popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                popup.setTouchable(true);
+                popup.setOutsideTouchable(false);
+                popup.setClippingEnabled(false);
+                popup.setAnimationStyle(0);
+                popup.setElevation(dp(ims, 24));
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    popup.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG);
+                }
+                popup.showAtLocation(host, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0);
+                sActivePopup = popup;
+                sPopupHost = host;
+                sRenderedOrientation = currentOrientation;
+                sRenderedWidthPx = dm.widthPixels;
+                sHostDetachListener = new View.OnAttachStateChangeListener() {
+                    @Override
+                    public void onViewAttachedToWindow(View v) {}
+
+                    @Override
+                    public void onViewDetachedFromWindow(View v) {
+                        boolean wasEdit = sEditMode;
+                        VoicePanelEditorController savedEditor = sEditorController;
+                        dismissActivePopup();
+                        scheduleReattachOrCancel(ims, wasEdit, savedEditor, 260);
                     }
-                });
-                enginePill.setOnLongClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                    VoiceRuntime.openSettingsFromOverlay();
-                    return true;
-                });
-                LinearLayout.LayoutParams epLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                epLp.rightMargin = dp(ims, 6);
-                topBar.addView(enginePill, epLp);
+                };
+                sHostLayoutListener = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                    int nowOrient = ims.getResources().getConfiguration().orientation;
+                    int nowW = ims.getResources().getDisplayMetrics().widthPixels;
+                    if (nowOrient != sRenderedOrientation || Math.abs(nowW - sRenderedWidthPx) > dp(ims, 80)) {
+                        MAIN.post(() -> {
+                            if (!VoiceRuntime.isRecording() || sActivePopup == null || !sActivePopup.isShowing()) return;
+                            VoicePanelConfig activeCfg = (sEditMode && sEditorController != null)
+                                    ? sEditorController.getDraft()
+                                    : VoiceSettings.getPanelConfig(ims);
+                            renderDynamicModal(ims, activeCfg);
+                        });
+                    }
+                };
+                host.addOnAttachStateChangeListener(sHostDetachListener);
+                host.addOnLayoutChangeListener(sHostLayoutListener);
+                shownInPopup = true;
+            } catch (Throwable ignored) {
+                dismissActivePopup();
+            }
+        }
 
-                boolean isOffline = VoiceSettings.PROVIDER_GIGAAM_DEV.equals(provider)
-                        || VoiceSettings.PROVIDER_TINYASR.equals(provider);
-                TextView modePill = new TextView(ims);
-                modePill.setText(isOffline
-                        ? (streamMode ? "Стрим" : "По кнопке")
-                        : "Облако");
-                modePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-                modePill.setTextColor(localStreamSupported ? COLOR_DONE_BLUE : subCol);
-                modePill.setTypeface(Typeface.DEFAULT_BOLD);
-                modePill.setSingleLine(true);
-                modePill.setPadding(dp(ims, 8), dp(ims, 5), dp(ims, 8), dp(ims, 5));
-                modePill.setBackground(pill(ims, cardCol,
-                        localStreamSupported ? COLOR_DONE_BLUE : strokeCol, 12));
-                if (isOffline) {
-                    modePill.setClickable(true);
-                    modePill.setFocusable(false);
-                    modePill.setOnClickListener(v -> {
-                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                        VoiceRuntime.toggleDictationModeFromOverlay();
-                    });
+        if (!shownInPopup) {
+            modal.setElevation(dp(ims, 24));
+            modal.setOnApplyWindowInsetsListener((v, insets) -> {
+                int dynInset = Math.max(
+                        extractNavBottomInset(insets) - host.getPaddingBottom(),
+                        resolveBottomNavInset(ims, decor, host));
+                applyDynamicBottomInset(ims, panelCard, outerSheet, cfg, p, dim, Math.max(0, dynInset));
+                return insets;
+            });
+            host.addView(modal, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            modal.bringToFront();
+            modal.requestApplyInsets();
+            modal.post(() -> {
+                int postInset = resolveBottomNavInset(ims, decor, host);
+                if (postInset > 0) {
+                    applyDynamicBottomInset(ims, panelCard, outerSheet, cfg, p, dim, postInset);
                 }
-                LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                mpLp.rightMargin = dp(ims, 6);
-                topBar.addView(modePill, mpLp);
+            });
+        }
+    }
 
-                // Show "→ В поле / → В окно" ONLY during live streaming, where it actually
-                // chooses whether words type straight into the editor or into the preview box.
-                if (localStreamSupported) {
-                    TextView targetPill = new TextView(ims);
-                    targetPill.setText(directEditorInsert ? "→ В поле" : "→ В окно");
-                    targetPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-                    targetPill.setTextColor(directEditorInsert ? COLOR_DONE_BLUE : subCol);
-                    targetPill.setTypeface(Typeface.DEFAULT_BOLD);
-                    targetPill.setSingleLine(true);
-                    targetPill.setPadding(dp(ims, 8), dp(ims, 5), dp(ims, 8), dp(ims, 5));
-                    targetPill.setBackground(pill(ims, cardCol,
-                            directEditorInsert ? COLOR_DONE_BLUE : strokeCol, 12));
+    private static void applyDynamicBottomInset(
+            InputMethodService ims,
+            View panelCard,
+            LinearLayout outerSheet,
+            VoicePanelConfig cfg,
+            VoicePanelTheme.Palette p,
+            VoicePanelTheme.Dimensions dim,
+            int inset) {
+        if (sEditMode) {
+            if (outerSheet.getOrientation() == LinearLayout.HORIZONTAL) {
+                outerSheet.setPadding(dp(ims, 8), dp(ims, 4), dp(ims, 8), dp(ims, 6) + inset);
+            } else if (outerSheet.getChildCount() >= 2) {
+                View dock = outerSheet.getChildAt(1);
+                ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) dock.getLayoutParams();
+                lp.bottomMargin = dp(ims, 8) + inset;
+                dock.setLayoutParams(lp);
+            }
+        } else if (p.bottomMarginDp > 0) {
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) panelCard.getLayoutParams();
+            lp.bottomMargin = dp(ims, p.bottomMarginDp) + inset;
+            panelCard.setLayoutParams(lp);
+        } else {
+            panelCard.setPadding(
+                    dp(ims, dim.padH),
+                    dp(ims, dim.padTop),
+                    dp(ims, dim.padH),
+                    dp(ims, dim.padBottom) + inset);
+        }
+    }
+
+    private static View buildPanelCard(
+            InputMethodService ims,
+            VoicePanelConfig cfg,
+            VoicePanelTheme.Palette p,
+            VoicePanelTheme.Dimensions dim,
+            boolean editPreview,
+            int internalBottomInset) {
+        String provider = VoiceSettings.getProvider(ims);
+        String engineName = formatProviderShort(ims, provider);
+
+        LinearLayout root = new LinearLayout(ims);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setClickable(true);
+        root.setFocusable(false);
+        root.setPadding(
+                dp(ims, dim.padH),
+                dp(ims, dim.padTop),
+                dp(ims, dim.padH),
+                dp(ims, dim.padBottom) + (p.bottomMarginDp > 0 ? 0 : internalBottomInset));
+        root.setBackground(VoicePanelTheme.makePanelBackground(ims, p, false));
+        root.setElevation(dp(ims, p.allCornersRounded ? 16 : 12));
+
+        // Fail-safe entry to editor on long-press of panel background (works even when top bar is hidden)
+        if (!editPreview) {
+            root.setOnLongClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                enterEditMode(ims);
+                return true;
+            });
+        }
+
+        // Inline switchers (engine + language), usable even when top bar is hidden
+        HorizontalScrollView engineSwitcher = buildEngineSwitcher(ims, provider, p);
+        HorizontalScrollView langSwitcher = buildLanguageSwitcher(ims, p);
+
+        // 1. Optional Top bar
+        if (cfg.showTopBar) {
+            LinearLayout topBar = new LinearLayout(ims);
+            topBar.setOrientation(LinearLayout.HORIZONTAL);
+            topBar.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView enginePill = new TextView(ims);
+            enginePill.setTag(TAG_TITLE);
+            enginePill.setText(engineName + " \u25be");
+            enginePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            enginePill.setTextColor(p.fgCol);
+            enginePill.setTypeface(Typeface.DEFAULT_BOLD);
+            enginePill.setSingleLine(true);
+            enginePill.setEllipsize(TextUtils.TruncateAt.END);
+            enginePill.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
+            enginePill.setBackground(VoicePanelTheme.makeRipplePill(ims, p.cardCol, p.strokeCol, 1, 12, p.rippleCol));
+            enginePill.setClickable(true);
+            enginePill.setFocusable(false);
+            enginePill.setOnClickListener(v -> {
+                if (editPreview) return;
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                langSwitcher.setVisibility(View.GONE);
+                if (engineSwitcher.getVisibility() == View.VISIBLE) {
+                    engineSwitcher.setVisibility(View.GONE);
+                    enginePill.setText(engineName + " \u25be");
+                } else {
+                    engineSwitcher.setVisibility(View.VISIBLE);
+                    enginePill.setText(engineName + " \u25b4");
+                }
+            });
+            enginePill.setOnLongClickListener(v -> {
+                if (editPreview) return true;
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                VoiceRuntime.openSettingsFromOverlay();
+                return true;
+            });
+            LinearLayout.LayoutParams epLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            epLp.rightMargin = dp(ims, 6);
+            topBar.addView(enginePill, epLp);
+
+            boolean isOffline = VoiceSettings.PROVIDER_GIGAAM_DEV.equals(provider)
+                    || VoiceSettings.PROVIDER_TINYASR.equals(provider);
+            TextView modePill = new TextView(ims);
+            modePill.setText(isOffline ? (sStreamMode ? "Стрим" : "По кнопке") : "Облако");
+            modePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            modePill.setTextColor(sLocalStreamSupported ? p.accentFill : p.subCol);
+            modePill.setTypeface(Typeface.DEFAULT_BOLD);
+            modePill.setSingleLine(true);
+            modePill.setPadding(dp(ims, 8), dp(ims, 5), dp(ims, 8), dp(ims, 5));
+            modePill.setBackground(VoicePanelTheme.makeRipplePill(
+                    ims, p.cardCol, sLocalStreamSupported ? p.accentFill : p.strokeCol, 1, 12, p.rippleCol));
+            if (isOffline && !editPreview) {
+                modePill.setClickable(true);
+                modePill.setFocusable(false);
+                modePill.setOnClickListener(v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    VoiceRuntime.toggleDictationModeFromOverlay();
+                });
+            }
+            LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mpLp.rightMargin = dp(ims, 6);
+            topBar.addView(modePill, mpLp);
+
+            if (sLocalStreamSupported) {
+                TextView targetPill = new TextView(ims);
+                targetPill.setText(sDirectEditorInsert ? "\u2192 В поле" : "\u2192 В окно");
+                targetPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                targetPill.setTextColor(sDirectEditorInsert ? p.accentFill : p.subCol);
+                targetPill.setTypeface(Typeface.DEFAULT_BOLD);
+                targetPill.setSingleLine(true);
+                targetPill.setPadding(dp(ims, 8), dp(ims, 5), dp(ims, 8), dp(ims, 5));
+                targetPill.setBackground(VoicePanelTheme.makeRipplePill(
+                        ims, p.cardCol, sDirectEditorInsert ? p.accentFill : p.strokeCol, 1, 12, p.rippleCol));
+                if (!editPreview) {
                     targetPill.setClickable(true);
                     targetPill.setFocusable(false);
                     targetPill.setOnClickListener(v -> {
                         v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                         VoiceRuntime.toggleInsertTargetFromOverlay();
                     });
-                    topBar.addView(targetPill, new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 }
+                topBar.addView(targetPill, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
 
-                View spacer = new View(ims);
-                topBar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+            topBar.addView(new View(ims), new LinearLayout.LayoutParams(0, 1, 1f));
 
+            if (cfg.showTimer) {
                 TextView timerTv = new TextView(ims);
                 timerTv.setTag(TAG_TIMER);
-                timerTv.setText("00:00");
+                timerTv.setText(formatTimerClock(sElapsedMs));
                 timerTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-                timerTv.setTextColor(COLOR_REC_RED);
+                timerTv.setTextColor(sPaused ? p.accentFill : p.recCol);
                 timerTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-                timerTv.setPadding(dp(ims, 6), 0, dp(ims, 4), 0);
+                timerTv.setPadding(dp(ims, 4), 0, dp(ims, 4), 0);
                 topBar.addView(timerTv, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
 
-                TextView closeTv = new TextView(ims);
-                closeTv.setText("\u00d7");
-                closeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-                closeTv.setTextColor(subCol);
-                closeTv.setGravity(Gravity.CENTER);
-                closeTv.setClickable(true);
-                closeTv.setFocusable(false);
-                closeTv.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    VoiceRuntime.cancelDictationFromOverlay();
-                });
-                topBar.addView(closeTv, new LinearLayout.LayoutParams(dp(ims, 32), dp(ims, 32)));
-
-                root.addView(topBar, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                root.addView(switcherScroll, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-                // 2. Center: status / live modal preview + waveform + pause circle
-                LinearLayout center = new LinearLayout(ims);
-                center.setOrientation(LinearLayout.VERTICAL);
-                center.setGravity(Gravity.CENTER);
-                LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                centerLp.topMargin = dp(ims, 6);
-                centerLp.bottomMargin = dp(ims, 8);
-
-                boolean showModalPreviewBox = !directEditorInsert;
-                if (showModalPreviewBox) {
-                    ScrollView previewScroll = new ScrollView(ims);
-                    previewScroll.setTag(TAG_PREVIEW_SCROLL);
-                    previewScroll.setFillViewport(false);
-                    previewScroll.setVerticalScrollBarEnabled(true);
-                    GradientDrawable previewBg = new GradientDrawable();
-                    previewBg.setColor(previewBgCol);
-                    previewBg.setCornerRadius(dp(ims, 12));
-                    previewScroll.setBackground(previewBg);
-                    if (!localStreamSupported) {
-                        previewScroll.setVisibility(View.GONE);
-                    }
-
-                    TextView preview = new TextView(ims);
-                    preview.setTag(TAG_PREVIEW);
-                    preview.setText("");
-                    preview.setHint(localStreamSupported
-                            ? "Говорите… текст появится здесь"
-                            : "Текст появится после «Паузы» или «Готово»");
-                    preview.setHintTextColor(subCol);
-                    preview.setTextColor(fgCol);
-                    preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-                    preview.setGravity(Gravity.START | Gravity.TOP);
-                    preview.setPadding(dp(ims, 10), dp(ims, 6), dp(ims, 10), dp(ims, 6));
-                    previewScroll.addView(preview, new FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
-                    LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT, dp(ims, 52));
-                    previewLp.bottomMargin = dp(ims, 6);
-                    center.addView(previewScroll, previewLp);
+            // Monochrome vector Edit Pencil button (✎)
+            FrameLayout editBtn = new FrameLayout(ims);
+            editBtn.setContentDescription("Настроить панель");
+            editBtn.setClickable(true);
+            editBtn.setFocusable(false);
+            editBtn.setBackground(VoicePanelTheme.makeRipplePill(
+                    ims,
+                    editPreview ? p.accentFill : p.cardCol,
+                    editPreview ? p.accentFill : p.strokeCol,
+                    1, 10, p.rippleCol));
+            editBtn.addView(new VoicePanelTheme.EditPencilIconView(ims, editPreview ? Color.WHITE : p.fgCol),
+                    new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            editBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (editPreview) {
+                    sEditMode = false;
+                    sEditorController = null;
+                    sStatusText = sPaused ? "На паузе" : "Слушаю…";
+                    renderDynamicModal(ims, VoiceSettings.getPanelConfig(ims));
+                } else {
+                    enterEditMode(ims);
                 }
+            });
+            LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(dp(ims, 30), dp(ims, 30));
+            editLp.rightMargin = dp(ims, 4);
+            topBar.addView(editBtn, editLp);
 
-                TextView statusTv = new TextView(ims);
-                statusTv.setTag(TAG_STATUS);
-                statusTv.setText(showModalPreviewBox ? "Слушаю…" : "Говорите…");
-                statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, showModalPreviewBox ? 12 : 14);
-                statusTv.setTextColor(showModalPreviewBox ? subCol : fgCol);
-                statusTv.setGravity(Gravity.CENTER);
-                statusTv.setSingleLine(true);
-                statusTv.setEllipsize(TextUtils.TruncateAt.START);
-                statusTv.setPadding(dp(ims, 8), 0, dp(ims, 8), 0);
-                LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(ims, showModalPreviewBox ? 20 : 24));
-                stLp.bottomMargin = dp(ims, 8);
-                center.addView(statusTv, stLp);
+            // Monochrome vector Close button (×)
+            FrameLayout closeBtn = new FrameLayout(ims);
+            closeBtn.setContentDescription("Закрыть диктовку");
+            closeBtn.setClickable(true);
+            closeBtn.setFocusable(false);
+            closeBtn.setBackground(VoicePanelTheme.makeRipplePill(ims, Color.TRANSPARENT, Color.TRANSPARENT, 0, 15, p.rippleCol));
+            closeBtn.addView(new VoicePanelTheme.CloseIconView(ims, p.subCol),
+                    new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            closeBtn.setOnClickListener(v -> {
+                if (editPreview) return;
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                VoiceRuntime.cancelDictationFromOverlay();
+            });
+            topBar.addView(closeBtn, new LinearLayout.LayoutParams(dp(ims, 30), dp(ims, 30)));
 
-                LinearLayout waveRow = new LinearLayout(ims);
-                waveRow.setOrientation(LinearLayout.HORIZONTAL);
-                waveRow.setGravity(Gravity.CENTER);
+            root.addView(topBar, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
-                WaveformView waveformView = new WaveformView(ims, dark);
-                waveformView.setTag(TAG_WAVEFORM);
-                LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(dp(ims, 128), dp(ims, 38));
-                wlp.rightMargin = dp(ims, 14);
-                waveRow.addView(waveformView, wlp);
+        root.addView(engineSwitcher, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(langSwitcher, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-                FrameLayout pauseBtnBox = new FrameLayout(ims);
-                pauseBtnBox.setTag(TAG_PAUSE_BOX);
-                GradientDrawable pauseBg = new GradientDrawable();
-                pauseBg.setShape(GradientDrawable.OVAL);
-                pauseBg.setColor(COLOR_REC_RED);
-                pauseBtnBox.setBackground(pauseBg);
-                pauseBtnBox.setClickable(true);
-                pauseBtnBox.setFocusable(false);
-                PausePlayIconView pauseIcon = new PausePlayIconView(ims, Color.WHITE);
-                pauseIcon.setTag(TAG_PAUSE_ICON);
-                pauseBtnBox.addView(pauseIcon, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                pauseBtnBox.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    VoiceRuntime.togglePauseFromOverlay();
-                });
-                waveRow.addView(pauseBtnBox, new LinearLayout.LayoutParams(dp(ims, 48), dp(ims, 48)));
+        // 2. Center: optional modal preview + optional status + waveform & pause circle
+        LinearLayout center = new LinearLayout(ims);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        centerLp.topMargin = dp(ims, dim.centerTopGap);
+        centerLp.bottomMargin = dp(ims, dim.centerBottomGap);
 
-                center.addView(waveRow, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                root.addView(center, centerLp);
+        boolean showModalPreviewBox = !sDirectEditorInsert && !editPreview;
+        if (showModalPreviewBox) {
+            ScrollView previewScroll = new ScrollView(ims);
+            previewScroll.setTag(TAG_PREVIEW_SCROLL);
+            previewScroll.setFillViewport(false);
+            previewScroll.setVerticalScrollBarEnabled(true);
+            GradientDrawable previewBg = new GradientDrawable();
+            previewBg.setColor(p.previewBgCol);
+            previewBg.setCornerRadius(dp(ims, 12));
+            previewScroll.setBackground(previewBg);
+            if (!sLocalStreamSupported && (sTranscriptText == null || sTranscriptText.isEmpty())) {
+                previewScroll.setVisibility(View.GONE);
+            }
 
-                // 3. Quick tools bar: Выделить | Копировать | Стереть | ↵
-                LinearLayout toolsBar = new LinearLayout(ims);
-                toolsBar.setOrientation(LinearLayout.HORIZONTAL);
-                toolsBar.setGravity(Gravity.CENTER_VERTICAL);
-                LinearLayout.LayoutParams toolsLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                toolsLp.bottomMargin = dp(ims, 8);
+            TextView preview = new TextView(ims);
+            preview.setTag(TAG_PREVIEW);
+            preview.setText(sTranscriptText == null ? "" : sTranscriptText);
+            preview.setHint(sLocalStreamSupported
+                    ? "Говорите… текст появится здесь"
+                    : "Текст появится после «Паузы» или «Готово»");
+            preview.setHintTextColor(p.subCol);
+            preview.setTextColor(p.fgCol);
+            preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            preview.setGravity(Gravity.START | Gravity.TOP);
+            preview.setPadding(dp(ims, 10), dp(ims, 6), dp(ims, 10), dp(ims, 6));
+            previewScroll.addView(preview, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(ims, dim.previewHeightDp));
+            previewLp.bottomMargin = dp(ims, 6);
+            center.addView(previewScroll, previewLp);
+        }
 
-                TextView selBtn = makeToolBtn(ims, "Выделить", cardCol, strokeCol, fgCol);
-                selBtn.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    VoiceRuntime.selectDictatedFromOverlay(false);
-                });
-                selBtn.setOnLongClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                    VoiceRuntime.selectDictatedFromOverlay(true);
-                    return true;
-                });
-                LinearLayout.LayoutParams t1 = new LinearLayout.LayoutParams(0, dp(ims, 34), 1f);
-                t1.rightMargin = dp(ims, 6);
-                toolsBar.addView(selBtn, t1);
+        if (cfg.showStatus) {
+            TextView statusTv = new TextView(ims);
+            statusTv.setTag(TAG_STATUS);
+            String st = sStatusText;
+            if (editPreview) {
+                st = "Превью · " + cfg.describeSummary();
+            } else if (st == null || st.isEmpty()) {
+                st = sPaused ? "На паузе" : (showModalPreviewBox ? "Слушаю…" : "Говорите…");
+            }
+            statusTv.setText(st);
+            statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, editPreview ? 11 : (showModalPreviewBox ? 12 : 13));
+            statusTv.setTextColor(editPreview ? p.accentFill : (showModalPreviewBox ? p.subCol : p.fgCol));
+            statusTv.setGravity(Gravity.CENTER);
+            statusTv.setSingleLine(true);
+            statusTv.setEllipsize(TextUtils.TruncateAt.END);
+            statusTv.setPadding(dp(ims, 8), 0, dp(ims, 8), 0);
+            LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(ims, dim.statusHeightDp));
+            stLp.bottomMargin = dp(ims, 6);
+            center.addView(statusTv, stLp);
+        }
 
-                TextView copyBtn = makeToolBtn(ims, "Копировать", cardCol, strokeCol, fgCol);
-                copyBtn.setTag(TAG_COPY_BTN);
-                copyBtn.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    VoiceRuntime.copyFromOverlay();
-                });
-                LinearLayout.LayoutParams t2 = new LinearLayout.LayoutParams(0, dp(ims, 34), 1f);
-                t2.rightMargin = dp(ims, 6);
-                toolsBar.addView(copyBtn, t2);
-
-                TextView clearBtn = makeToolBtn(ims, "Стереть", cardCol, strokeCol, fgCol);
-                clearBtn.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    VoiceRuntime.clearDictatedFromOverlay(false);
-                });
-                clearBtn.setOnLongClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                    VoiceRuntime.clearDictatedFromOverlay(true);
-                    return true;
-                });
-                LinearLayout.LayoutParams t3 = new LinearLayout.LayoutParams(0, dp(ims, 34), 1f);
-                t3.rightMargin = dp(ims, 6);
-                toolsBar.addView(clearBtn, t3);
-
-                FrameLayout enterBtn = new FrameLayout(ims);
-                enterBtn.setBackground(pill(ims, cardCol, strokeCol, 8));
-                enterBtn.setClickable(true);
-                enterBtn.setFocusable(false);
-                enterBtn.addView(new EnterIconView(ims, fgCol), new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                enterBtn.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    VoiceRuntime.insertNewlineFromOverlay();
-                });
-                toolsBar.addView(enterBtn, new LinearLayout.LayoutParams(dp(ims, 48), dp(ims, 34)));
-
-                root.addView(toolsBar, toolsLp);
-
-                // 4. Bottom action bar: Отмена | ⌫ | Готово
-                LinearLayout bottomBar = new LinearLayout(ims);
-                bottomBar.setOrientation(LinearLayout.HORIZONTAL);
-                bottomBar.setGravity(Gravity.CENTER_VERTICAL);
-
-                TextView cancelBtn = makeActionBtn(ims, "Отмена", cardCol, strokeCol, fgCol);
-                cancelBtn.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    VoiceRuntime.cancelDictationFromOverlay();
-                });
-                LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(ims, 40), 1f);
-                b1.rightMargin = dp(ims, 8);
-                bottomBar.addView(cancelBtn, b1);
-
-                FrameLayout bsBtn = new FrameLayout(ims);
-                bsBtn.setBackground(pill(ims, cardCol, strokeCol, 10));
-                bsBtn.setClickable(true);
-                bsBtn.setFocusable(false);
-                bsBtn.addView(new BackspaceIconView(ims, fgCol), new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                bsBtn.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    VoiceRuntime.deleteLastWordFromOverlay();
-                });
-                LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(dp(ims, 54), dp(ims, 40));
-                b2.rightMargin = dp(ims, 8);
-                bottomBar.addView(bsBtn, b2);
-
-                TextView doneBtn = makeActionBtn(ims, "Готово", COLOR_DONE_BLUE, COLOR_DONE_BLUE, Color.WHITE);
-                doneBtn.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    VoiceRuntime.stopDictationFromOverlay();
-                });
-                bottomBar.addView(doneBtn, new LinearLayout.LayoutParams(0, dp(ims, 40), 1f));
-
-                root.addView(bottomBar, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-                FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-                panelLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-                modal.addView(root, panelLp);
-
-                modal.setOnApplyWindowInsetsListener((v, insets) -> {
-                    int dynInset = Math.max(
-                            extractNavBottomInset(insets) - host.getPaddingBottom(),
-                            resolveBottomNavInset(ims, decor, host));
-                    root.setPadding(basePadH, basePadTop, basePadH, basePadBottom + Math.max(0, dynInset));
-                    return insets;
-                });
-                host.addView(modal, new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-                modal.bringToFront();
-                modal.requestApplyInsets();
-                modal.post(() -> {
-                    int postInset = resolveBottomNavInset(ims, decor, host);
-                    if (postInset > 0) {
-                        root.setPadding(basePadH, basePadTop, basePadH, basePadBottom + postInset);
-                    }
-                });
-            } catch (Throwable ignored) {}
+        // Waveform + Pause button respecting pausePosition (left / center / right) & pauseSize (S / M / L)
+        FrameLayout pauseBtnBox = new FrameLayout(ims);
+        pauseBtnBox.setTag(TAG_PAUSE_BOX);
+        pauseBtnBox.setContentDescription(sPaused ? "Продолжить диктовку" : "Пауза диктовки");
+        pauseBtnBox.setBackground(VoicePanelTheme.makeOvalRipple(
+                ims, sPaused ? p.accentFill : p.recCol, 0x44FFFFFF));
+        pauseBtnBox.setClickable(true);
+        pauseBtnBox.setFocusable(false);
+        VoicePanelTheme.PausePlayIconView pauseIcon = new VoicePanelTheme.PausePlayIconView(ims, Color.WHITE);
+        pauseIcon.setTag(TAG_PAUSE_ICON);
+        pauseIcon.setPaused(sPaused);
+        pauseBtnBox.addView(pauseIcon, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pauseBtnBox.setOnClickListener(v -> {
+            if (editPreview) return;
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            VoiceRuntime.togglePauseFromOverlay();
         });
+
+        int pausePx = dp(ims, dim.pauseSizeDp);
+        VoicePanelTheme.WaveformView waveformView = cfg.showWaveform
+                ? new VoicePanelTheme.WaveformView(ims, p.waveCol)
+                : null;
+        if (waveformView != null) {
+            waveformView.setTag(TAG_WAVEFORM);
+        }
+
+        if (VoicePanelConfig.PAUSE_POS_CENTER.equals(cfg.pausePosition)) {
+            if (waveformView != null) {
+                LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                        dp(ims, dim.waveWidthDp + 24), dp(ims, Math.max(22, dim.waveHeightDp - 8)));
+                wlp.gravity = Gravity.CENTER_HORIZONTAL;
+                wlp.bottomMargin = dp(ims, 6);
+                center.addView(waveformView, wlp);
+            }
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(pausePx, pausePx);
+            plp.gravity = Gravity.CENTER_HORIZONTAL;
+            center.addView(pauseBtnBox, plp);
+        } else {
+            LinearLayout waveRow = new LinearLayout(ims);
+            waveRow.setOrientation(LinearLayout.HORIZONTAL);
+            waveRow.setGravity(Gravity.CENTER_VERTICAL
+                    | (waveformView != null ? Gravity.CENTER_HORIZONTAL
+                    : (VoicePanelConfig.PAUSE_POS_LEFT.equals(cfg.pausePosition)
+                    ? Gravity.START : Gravity.END)));
+
+            if (VoicePanelConfig.PAUSE_POS_LEFT.equals(cfg.pausePosition)) {
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(pausePx, pausePx);
+                if (waveformView != null) plp.rightMargin = dp(ims, 14);
+                waveRow.addView(pauseBtnBox, plp);
+                if (waveformView != null) {
+                    waveRow.addView(waveformView, new LinearLayout.LayoutParams(
+                            dp(ims, dim.waveWidthDp), dp(ims, dim.waveHeightDp)));
+                }
+            } else {
+                if (waveformView != null) {
+                    LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                            dp(ims, dim.waveWidthDp), dp(ims, dim.waveHeightDp));
+                    wlp.rightMargin = dp(ims, 14);
+                    waveRow.addView(waveformView, wlp);
+                }
+                waveRow.addView(pauseBtnBox, new LinearLayout.LayoutParams(pausePx, pausePx));
+            }
+            center.addView(waveRow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        root.addView(center, centerLp);
+
+        // 3. Dynamic Row 1 (tools bar)
+        if (cfg.showToolsRow && (!cfg.row1.isEmpty() || editPreview)) {
+            LinearLayout row1View = buildActionRow(
+                    ims, cfg.row1, 0, dim.row1HeightDp, Math.max(8, p.buttonCornerDp - 1), p, editPreview, engineSwitcher, langSwitcher);
+            LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            r1Lp.bottomMargin = dp(ims, dim.rowGapDp);
+            root.addView(row1View, r1Lp);
+        }
+
+        // 4. Dynamic Row 2 (bottom bar)
+        LinearLayout row2View = buildActionRow(
+                ims, cfg.row2, 1, dim.row2HeightDp, p.buttonCornerDp, p, editPreview, engineSwitcher, langSwitcher);
+        root.addView(row2View, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        return root;
+    }
+
+    private static LinearLayout buildActionRow(
+            InputMethodService ims,
+            List<String> actions,
+            int rowIndex,
+            int heightDp,
+            int cornerDp,
+            VoicePanelTheme.Palette p,
+            boolean editPreview,
+            HorizontalScrollView engineSwitcher,
+            HorizontalScrollView langSwitcher) {
+        LinearLayout row = new LinearLayout(ims);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        int count = actions.size();
+        boolean showAddPlus = editPreview && count < VoicePanelConfig.MAX_ROW_ACTIONS;
+        int totalSlots = count + (showAddPlus ? 1 : 0);
+        int gapDp = totalSlots >= 5 ? 4 : 6;
+        int textSp = totalSlots >= 5 ? 10 : (rowIndex == 0 ? 11 : 12);
+
+        for (int i = 0; i < count; i++) {
+            final int idx = i;
+            final String actionId = actions.get(i);
+            VoicePanelConfig.ActionMeta meta = VoicePanelConfig.getActionMeta(actionId);
+
+            boolean isSelected = editPreview
+                    && sEditorController != null
+                    && sEditorController.getSelectedRow() == rowIndex
+                    && sEditorController.getSelectedIndex() == idx;
+
+            View btn = buildActionButton(
+                    ims, actionId, meta, cornerDp, textSp, p, isSelected, editPreview,
+                    rowIndex, idx, engineSwitcher, langSwitcher);
+
+            boolean useFixedCompact = meta.compactIcon && totalSlots <= 4;
+            LinearLayout.LayoutParams lp = useFixedCompact
+                    ? new LinearLayout.LayoutParams(dp(ims, rowIndex == 0 ? 46 : 52), dp(ims, heightDp))
+                    : new LinearLayout.LayoutParams(0, dp(ims, heightDp), meta.compactIcon ? 0.72f : 1f);
+            if (i < count - 1 || showAddPlus) {
+                lp.rightMargin = dp(ims, gapDp);
+            }
+            row.addView(btn, lp);
+        }
+
+        if (showAddPlus) {
+            FrameLayout plusBtn = new FrameLayout(ims);
+            plusBtn.setContentDescription("Добавить кнопку в ряд " + (rowIndex + 1));
+            plusBtn.setClickable(true);
+            plusBtn.setFocusable(false);
+            plusBtn.setBackground(VoicePanelTheme.makeRipplePill(
+                    ims, p.accentSoft, p.accentFill, 1, cornerDp, p.rippleCol));
+            plusBtn.addView(new VoicePanelTheme.PlusIconView(ims, p.accentFill),
+                    new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            plusBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (sEditorController != null) {
+                    sEditorController.onPreviewAddClicked(rowIndex);
+                }
+            });
+            LinearLayout.LayoutParams plusLp = count == 0
+                    ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ims, heightDp))
+                    : new LinearLayout.LayoutParams(dp(ims, 34), dp(ims, heightDp));
+            row.addView(plusBtn, plusLp);
+        }
+
+        return row;
+    }
+
+    private static View buildActionButton(
+            InputMethodService ims,
+            String actionId,
+            VoicePanelConfig.ActionMeta meta,
+            int cornerDp,
+            int textSp,
+            VoicePanelTheme.Palette p,
+            boolean isSelected,
+            boolean editPreview,
+            int rowIndex,
+            int idx,
+            HorizontalScrollView engineSwitcher,
+            HorizontalScrollView langSwitcher) {
+        boolean primary = meta.primaryAccent;
+        int fill = primary ? p.accentFill : p.cardCol;
+        int stroke = isSelected ? p.accentFill : (primary ? p.accentFill : p.buttonStrokeCol);
+        int strokeDp = isSelected ? 2 : 1;
+        int fg = primary ? Color.WHITE : p.fgCol;
+
+        View view;
+        if (VoicePanelConfig.ACTION_NEWLINE.equals(actionId)) {
+            FrameLayout box = new FrameLayout(ims);
+            box.setContentDescription(meta.label);
+            box.setBackground(VoicePanelTheme.makeRipplePill(ims, fill, stroke, strokeDp, cornerDp, p.rippleCol));
+            box.addView(new VoicePanelTheme.EnterIconView(ims, fg),
+                    new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            view = box;
+        } else if (VoicePanelConfig.ACTION_BACKSPACE_WORD.equals(actionId)) {
+            FrameLayout box = new FrameLayout(ims);
+            box.setContentDescription(meta.label);
+            box.setBackground(VoicePanelTheme.makeRipplePill(ims, fill, stroke, strokeDp, cornerDp, p.rippleCol));
+            box.addView(new VoicePanelTheme.BackspaceIconView(ims, fg),
+                    new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            view = box;
+        } else {
+            TextView tv = new TextView(ims);
+            String label = resolveDynamicButtonLabel(ims, actionId, meta);
+            tv.setText(label);
+            tv.setContentDescription(meta.label);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
+            tv.setTextColor(fg);
+            tv.setTypeface(Typeface.DEFAULT_BOLD);
+            tv.setGravity(Gravity.CENTER);
+            tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setPadding(dp(ims, 4), 0, dp(ims, 4), 0);
+            tv.setBackground(VoicePanelTheme.makeRipplePill(ims, fill, stroke, strokeDp, cornerDp, p.rippleCol));
+            if (VoicePanelConfig.ACTION_COPY.equals(actionId)) {
+                tv.setTag(TAG_COPY_BTN);
+            } else if (VoicePanelConfig.ACTION_LANGUAGE.equals(actionId)) {
+                tv.setTag(TAG_LANG_BTN);
+            }
+            view = tv;
+        }
+
+        view.setClickable(true);
+        view.setFocusable(false);
+
+        if (editPreview) {
+            view.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (sEditorController != null) {
+                    sEditorController.onPreviewButtonClicked(rowIndex, idx);
+                }
+            });
+            return view;
+        }
+
+        view.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            executeAction(ims, actionId, false, engineSwitcher, langSwitcher);
+        });
+
+        if (VoicePanelConfig.ACTION_SELECT.equals(actionId)
+                || VoicePanelConfig.ACTION_CLEAR.equals(actionId)
+                || VoicePanelConfig.ACTION_PUNCTUATION.equals(actionId)) {
+            view.setOnLongClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                executeAction(ims, actionId, true, engineSwitcher, langSwitcher);
+                return true;
+            });
+        }
+        return view;
+    }
+
+    private static String resolveDynamicButtonLabel(Context ctx, String actionId, VoicePanelConfig.ActionMeta meta) {
+        if (VoicePanelConfig.ACTION_LANGUAGE.equals(actionId)) {
+            return formatLanguageButtonLabel(ctx);
+        }
+        if (VoicePanelConfig.ACTION_INSERT_TARGET.equals(actionId)) {
+            return sDirectEditorInsert ? "\u2192 В поле" : "\u2192 В окно";
+        }
+        return meta.shortLabel;
+    }
+
+    private static String formatLanguageButtonLabel(Context ctx) {
+        String code = VoiceRuntime.getCurrentLanguageCodeForOverlay(ctx);
+        return code.isEmpty() ? "Язык" : ("Язык: " + code);
+    }
+
+    private static void executeAction(
+            InputMethodService ims,
+            String actionId,
+            boolean longPress,
+            HorizontalScrollView engineSwitcher,
+            HorizontalScrollView langSwitcher) {
+        switch (actionId) {
+            case VoicePanelConfig.ACTION_SELECT:
+                VoiceRuntime.selectDictatedFromOverlay(longPress);
+                break;
+            case VoicePanelConfig.ACTION_COPY:
+                VoiceRuntime.copyFromOverlay();
+                break;
+            case VoicePanelConfig.ACTION_PASTE:
+                VoiceRuntime.pasteFromOverlay();
+                break;
+            case VoicePanelConfig.ACTION_CLEAR:
+                VoiceRuntime.clearDictatedFromOverlay(longPress);
+                break;
+            case VoicePanelConfig.ACTION_CLEAR_ALL:
+                VoiceRuntime.clearDictatedFromOverlay(true);
+                break;
+            case VoicePanelConfig.ACTION_LANGUAGE: {
+                String[][] choices = VoiceRuntime.getLanguageChoicesForOverlay(ims);
+                if (choices.length == 0) {
+                    setStatus(ims, "Язык доступен для Multi v2 и TinyASR");
+                } else {
+                    engineSwitcher.setVisibility(View.GONE);
+                    langSwitcher.setVisibility(langSwitcher.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                }
+                break;
+            }
+            case VoicePanelConfig.ACTION_ENGINE:
+                langSwitcher.setVisibility(View.GONE);
+                engineSwitcher.setVisibility(engineSwitcher.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                break;
+            case VoicePanelConfig.ACTION_INSERT_TARGET:
+                VoiceRuntime.toggleInsertTargetFromOverlay();
+                break;
+            case VoicePanelConfig.ACTION_NEWLINE:
+                VoiceRuntime.insertNewlineFromOverlay();
+                break;
+            case VoicePanelConfig.ACTION_SEND:
+                VoiceRuntime.sendEditorActionFromOverlay();
+                break;
+            case VoicePanelConfig.ACTION_PUNCTUATION:
+                VoiceRuntime.insertPunctuationFromOverlay(longPress ? "," : ".");
+                break;
+            case VoicePanelConfig.ACTION_BACKSPACE_WORD:
+                VoiceRuntime.deleteLastWordFromOverlay();
+                break;
+            case VoicePanelConfig.ACTION_CANCEL:
+                VoiceRuntime.cancelDictationFromOverlay();
+                break;
+            case VoicePanelConfig.ACTION_DONE:
+                VoiceRuntime.stopDictationFromOverlay();
+                break;
+            case VoicePanelConfig.ACTION_SETTINGS:
+                VoiceRuntime.openSettingsFromOverlay();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private static HorizontalScrollView buildEngineSwitcher(
+            InputMethodService ims, String provider, VoicePanelTheme.Palette p) {
+        HorizontalScrollView scroll = new HorizontalScrollView(ims);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setVisibility(View.GONE);
+        LinearLayout row = new LinearLayout(ims);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(ims, 6), 0, dp(ims, 2));
+
+        List<String[]> quickProviders = new ArrayList<>();
+        if (VoiceFeatures.hasGigaAmEngine(ims)) {
+            quickProviders.add(new String[]{VoiceSettings.PROVIDER_GIGAAM_DEV, "GigaAM"});
+        }
+        if (VoiceFeatures.hasTinyAsrEngine(ims)) {
+            quickProviders.add(new String[]{VoiceSettings.PROVIDER_TINYASR, "TinyASR"});
+        }
+        quickProviders.add(new String[]{VoiceSettings.PROVIDER_ELEVENLABS, "ElevenLabs"});
+        quickProviders.add(new String[]{VoiceSettings.PROVIDER_DEEPGRAM, "Deepgram"});
+        quickProviders.add(new String[]{VoiceSettings.PROVIDER_GROQ, "Groq"});
+
+        for (String[] item : quickProviders) {
+            final String pid = item[0];
+            boolean active = pid.equals(provider);
+            TextView chip = new TextView(ims);
+            chip.setText(item[1]);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            chip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            chip.setTextColor(active ? Color.WHITE : p.fgCol);
+            chip.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
+            chip.setClickable(true);
+            chip.setFocusable(false);
+            chip.setBackground(VoicePanelTheme.makeRipplePill(
+                    ims, active ? p.accentFill : p.cardCol, active ? p.accentFill : p.strokeCol, 1, 12, p.rippleCol));
+            chip.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                scroll.setVisibility(View.GONE);
+                VoiceRuntime.switchProviderFromOverlay(pid);
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = dp(ims, 6);
+            row.addView(chip, clp);
+        }
+
+        TextView gearChip = new TextView(ims);
+        gearChip.setText("Настройки");
+        gearChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        gearChip.setTextColor(p.subCol);
+        gearChip.setPadding(dp(ims, 9), dp(ims, 5), dp(ims, 9), dp(ims, 5));
+        gearChip.setClickable(true);
+        gearChip.setFocusable(false);
+        gearChip.setBackground(VoicePanelTheme.makeRipplePill(ims, p.cardCol, p.strokeCol, 1, 12, p.rippleCol));
+        gearChip.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            VoiceRuntime.openSettingsFromOverlay();
+        });
+        row.addView(gearChip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        scroll.addView(row, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
+    private static HorizontalScrollView buildLanguageSwitcher(
+            InputMethodService ims, VoicePanelTheme.Palette p) {
+        HorizontalScrollView scroll = new HorizontalScrollView(ims);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setVisibility(View.GONE);
+        LinearLayout row = new LinearLayout(ims);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(ims, 6), 0, dp(ims, 2));
+
+        String[][] choices = VoiceRuntime.getLanguageChoicesForOverlay(ims);
+        String current = VoiceRuntime.getCurrentLanguageCodeForOverlay(ims);
+        for (int i = 0; i < choices.length; i++) {
+            final String code = choices[i][0];
+            String shortLabel = choices[i][1];
+            boolean active = code.equalsIgnoreCase(current)
+                    || (VoiceSettings.GIGAAM_MULTI_LANG_AUTO.equals(code) && "авто".equals(current));
+            TextView chip = new TextView(ims);
+            chip.setText(shortLabel);
+            chip.setContentDescription(choices[i][2]);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            chip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            chip.setTextColor(active ? Color.WHITE : p.fgCol);
+            chip.setPadding(dp(ims, 10), dp(ims, 5), dp(ims, 10), dp(ims, 5));
+            chip.setClickable(true);
+            chip.setFocusable(false);
+            chip.setBackground(VoicePanelTheme.makeRipplePill(
+                    ims, active ? p.accentFill : p.cardCol, active ? p.accentFill : p.strokeCol, 1, 12, p.rippleCol));
+            chip.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                scroll.setVisibility(View.GONE);
+                VoiceRuntime.setLanguageFromOverlay(code);
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = dp(ims, 6);
+            row.addView(chip, clp);
+        }
+        scroll.addView(row, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        return scroll;
     }
 
     private static String formatProviderShort(Context ctx, String provider) {
@@ -525,45 +1093,8 @@ public final class VoiceDictationOverlay {
         return "GigaAM";
     }
 
-    private static TextView makeActionBtn(Context ctx, String text, int fill, int stroke, int fg) {
-        TextView tv = new TextView(ctx);
-        tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        tv.setTextColor(fg);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setGravity(Gravity.CENTER);
-        tv.setClickable(true);
-        tv.setFocusable(false);
-        tv.setBackground(pill(ctx, fill, stroke, 10));
-        return tv;
-    }
-
-    private static TextView makeToolBtn(Context ctx, String text, int fill, int stroke, int fg) {
-        TextView tv = new TextView(ctx);
-        tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        tv.setTextColor(fg);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setGravity(Gravity.CENTER);
-        tv.setSingleLine(true);
-        tv.setEllipsize(TextUtils.TruncateAt.END);
-        tv.setPadding(dp(ctx, 4), 0, dp(ctx, 4), 0);
-        tv.setClickable(true);
-        tv.setFocusable(false);
-        tv.setBackground(pill(ctx, fill, stroke, 8));
-        return tv;
-    }
-
-    private static GradientDrawable pill(Context ctx, int fill, int stroke, int radiusDp) {
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(fill);
-        gd.setCornerRadius(dp(ctx, radiusDp));
-        gd.setStroke(dp(ctx, 1), stroke);
-        return gd;
-    }
-
     private static void showCompactPushToTalk(InputMethodService ims, FrameLayout host, boolean showStreamPreview) {
-        boolean dark = isDark(ims);
+        boolean dark = VoicePanelTheme.isDark(ims);
         int textPrimary = dark ? 0xFFF2F4F7 : 0xFF14161A;
         int textSecondary = dark ? 0xFF9EA4B0 : 0xFF667085;
         int cardColor = dark ? 0xFF1F2229 : 0xFFFFFFFF;
@@ -670,9 +1201,301 @@ public final class VoiceDictationOverlay {
         cardLp.topMargin = keyboardTopInHost + dp(ims, 4);
         container.addView(card, cardLp);
 
-        FrameLayout.LayoutParams containerLp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
-        host.addView(container, containerLp);
+        host.addView(container, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    public static void updateLevel(InputMethodService ims, int level, long elapsedMs) {
+        if (ims == null) return;
+        MAIN.post(() -> {
+            try {
+                if (!VoiceRuntime.isRecording() || VoiceRuntime.isPaused()) return;
+                sElapsedMs = elapsedMs;
+                View modal = findModal(ims);
+                if (modal == null) return;
+
+                int clamped = Math.max(0, Math.min(100, level));
+                View wf = modal.findViewWithTag(TAG_WAVEFORM);
+                if (wf instanceof VoicePanelTheme.WaveformView) {
+                    ((VoicePanelTheme.WaveformView) wf).pushLevel(clamped / 100f);
+                }
+                View bar = modal.findViewWithTag(TAG_LEVEL);
+                if (bar instanceof ProgressBar) {
+                    ((ProgressBar) bar).setProgress(clamped);
+                }
+                View timer = modal.findViewWithTag(TAG_TIMER);
+                if (timer instanceof TextView) {
+                    ((TextView) timer).setText(formatTimerClock(elapsedMs));
+                } else if (bar != null) {
+                    View status = modal.findViewWithTag(TAG_STATUS);
+                    if (status instanceof TextView) {
+                        ((TextView) status).setText("Слушаю… " + formatElapsed(elapsedMs));
+                    }
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public static void setPaused(InputMethodService ims, boolean paused, long elapsedMs) {
+        if (ims == null) return;
+        MAIN.post(() -> {
+            try {
+                sPaused = paused;
+                sElapsedMs = elapsedMs;
+                if (!sEditMode) {
+                    sStatusText = paused ? "На паузе" : "Слушаю…";
+                }
+                View modal = findModal(ims);
+                if (modal == null) return;
+
+                VoicePanelConfig cfg = sEditMode && sEditorController != null
+                        ? sEditorController.getDraft()
+                        : VoiceSettings.getPanelConfig(ims);
+                VoicePanelTheme.Palette p = VoicePanelTheme.resolvePalette(ims, cfg);
+
+                View icon = modal.findViewWithTag(TAG_PAUSE_ICON);
+                if (icon instanceof VoicePanelTheme.PausePlayIconView) {
+                    ((VoicePanelTheme.PausePlayIconView) icon).setPaused(paused);
+                }
+                View box = modal.findViewWithTag(TAG_PAUSE_BOX);
+                if (box != null) {
+                    box.setBackground(VoicePanelTheme.makeOvalRipple(
+                            ims, paused ? p.accentFill : p.recCol, 0x44FFFFFF));
+                    box.setContentDescription(paused ? "Продолжить диктовку" : "Пауза диктовки");
+                }
+                View timer = modal.findViewWithTag(TAG_TIMER);
+                if (timer instanceof TextView) {
+                    ((TextView) timer).setText(formatTimerClock(elapsedMs));
+                    ((TextView) timer).setTextColor(paused ? p.accentFill : p.recCol);
+                }
+                if (!sEditMode) {
+                    View status = modal.findViewWithTag(TAG_STATUS);
+                    if (status instanceof TextView) {
+                        ((TextView) status).setText(paused ? "На паузе" : "Слушаю…");
+                    }
+                }
+                View bar = modal.findViewWithTag(TAG_LEVEL);
+                if (bar instanceof ProgressBar && paused) {
+                    ((ProgressBar) bar).setProgress(0);
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public static void updateTranscript(InputMethodService ims, String text) {
+        if (ims == null) return;
+        MAIN.post(() -> {
+            try {
+                sTranscriptText = text == null ? "" : text;
+                View modal = findModal(ims);
+                if (modal == null) return;
+                View preview = modal.findViewWithTag(TAG_PREVIEW);
+                View scrollView = modal.findViewWithTag(TAG_PREVIEW_SCROLL);
+                if (preview instanceof TextView) {
+                    if (scrollView != null) scrollView.setVisibility(View.VISIBLE);
+                    TextView tv = (TextView) preview;
+                    tv.setText(sTranscriptText);
+                    tv.setVisibility(View.VISIBLE);
+                    if (scrollView instanceof ScrollView) {
+                        final ScrollView sv = (ScrollView) scrollView;
+                        sv.post(() -> sv.fullScroll(View.FOCUS_DOWN));
+                    }
+                } else if (!sEditMode) {
+                    View status = modal.findViewWithTag(TAG_STATUS);
+                    if (status instanceof TextView && !sTranscriptText.isEmpty()) {
+                        sStatusText = sTranscriptText;
+                        ((TextView) status).setText(sTranscriptText);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public static void flashCopyFeedback(InputMethodService ims, String statusText) {
+        if (ims == null) return;
+        MAIN.post(() -> {
+            try {
+                if (statusText != null) sStatusText = statusText;
+                View modal = findModal(ims);
+                if (modal == null) return;
+                if (!sEditMode) {
+                    View status = modal.findViewWithTag(TAG_STATUS);
+                    if (status instanceof TextView && statusText != null) {
+                        ((TextView) status).setText(statusText);
+                    }
+                }
+                View copyBtn = modal.findViewWithTag(TAG_COPY_BTN);
+                if (copyBtn instanceof TextView) {
+                    final TextView tv = (TextView) copyBtn;
+                    tv.setText("\u2713 Скопировано");
+                    MAIN.postDelayed(() -> {
+                        try {
+                            if (tv.isAttachedToWindow()) {
+                                tv.setText("Копировать");
+                            }
+                        } catch (Throwable ignored) {}
+                    }, 1500L);
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public static void setStatus(InputMethodService ims, String text) {
+        if (ims == null) return;
+        MAIN.post(() -> {
+            try {
+                if (text != null) sStatusText = text;
+                View modal = findModal(ims);
+                if (modal == null) return;
+                if (!sEditMode) {
+                    View status = modal.findViewWithTag(TAG_STATUS);
+                    if (status instanceof TextView) ((TextView) status).setText(text);
+                }
+                if (text != null && text.startsWith("Распознаю")) {
+                    View pttHint = modal.findViewWithTag(TAG_PTT_HINT);
+                    if (pttHint != null) {
+                        pttHint.setVisibility(View.GONE);
+                    }
+                    View bar = modal.findViewWithTag(TAG_LEVEL);
+                    if (bar instanceof ProgressBar) {
+                        ProgressBar pb = (ProgressBar) bar;
+                        pb.setIndeterminateTintList(ColorStateList.valueOf(0xFF5A9BFF));
+                        pb.setIndeterminate(true);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public static void dismiss(InputMethodService ims) {
+        if (ims == null) return;
+        MAIN.post(() -> {
+            try {
+                sEditMode = false;
+                sEditorController = null;
+                dismissActivePopup();
+                Dialog window = ims.getWindow();
+                if (window == null || window.getWindow() == null) return;
+                View decorView = window.getWindow().getDecorView();
+                if (!(decorView instanceof ViewGroup)) return;
+                removeExistingModal((ViewGroup) decorView);
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public static void reattachIfActive(InputMethodService ims) {
+        if (ims == null) return;
+        MAIN.post(() -> {
+            if (!VoiceRuntime.isRecording()) return;
+            boolean wasEdit = sEditMode;
+            VoicePanelEditorController savedEditor = sEditorController;
+            scheduleReattachOrCancel(ims, wasEdit, savedEditor, 140);
+        });
+    }
+
+    private static void scheduleReattachOrCancel(
+            InputMethodService ims,
+            boolean wasEdit,
+            VoicePanelEditorController savedEditor,
+            long delayMs) {
+        cancelPendingReattach();
+        Runnable task = () -> {
+            sPendingReattachRunnable = null;
+            if (!VoiceRuntime.isRecording()) return;
+            try {
+                Dialog w = ims.getWindow();
+                View dv = (w != null && w.getWindow() != null) ? w.getWindow().getDecorView() : null;
+                FrameLayout newHost = (dv instanceof ViewGroup) ? findBestFrameHost((ViewGroup) dv) : null;
+                if (newHost != null && newHost.isAttachedToWindow()
+                        && newHost.getWindowToken() != null && ims.isInputViewShown()) {
+                    if (sActivePopup != null && sActivePopup.isShowing()) {
+                        int nowOrient = ims.getResources().getConfiguration().orientation;
+                        if (nowOrient == sRenderedOrientation) return;
+                    }
+                    if (wasEdit && savedEditor != null) {
+                        sEditMode = true;
+                        sEditorController = savedEditor;
+                        renderDynamicModal(ims, savedEditor.getDraft());
+                    } else {
+                        renderDynamicModal(ims, VoiceSettings.getPanelConfig(ims));
+                    }
+                } else {
+                    sEditMode = false;
+                    sEditorController = null;
+                    VoiceRuntime.cancelDictationFromOverlay();
+                }
+            } catch (Throwable ignored) {
+                sEditMode = false;
+                sEditorController = null;
+            }
+        };
+        sPendingReattachRunnable = task;
+        MAIN.postDelayed(task, delayMs);
+    }
+
+    private static void cancelPendingReattach() {
+        Runnable r = sPendingReattachRunnable;
+        sPendingReattachRunnable = null;
+        if (r != null) {
+            MAIN.removeCallbacks(r);
+        }
+    }
+
+    private static void dismissActivePopup() {
+        cancelPendingReattach();
+        try {
+            if (sPopupHost != null && sHostDetachListener != null) {
+                sPopupHost.removeOnAttachStateChangeListener(sHostDetachListener);
+            }
+            if (sPopupHost != null && sHostLayoutListener != null) {
+                sPopupHost.removeOnLayoutChangeListener(sHostLayoutListener);
+            }
+        } catch (Throwable ignored) {}
+        sPopupHost = null;
+        sHostDetachListener = null;
+        sHostLayoutListener = null;
+        PopupWindow popup = sActivePopup;
+        sActivePopup = null;
+        if (popup != null) {
+            try {
+                if (popup.isShowing()) {
+                    popup.dismiss();
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static View findModal(InputMethodService ims) {
+        PopupWindow popup = sActivePopup;
+        if (popup != null && popup.isShowing() && popup.getContentView() != null) {
+            return popup.getContentView();
+        }
+        Dialog window = ims.getWindow();
+        if (window == null || window.getWindow() == null) return null;
+        View decorView = window.getWindow().getDecorView();
+        if (!(decorView instanceof ViewGroup)) return null;
+        return ((ViewGroup) decorView).findViewWithTag(TAG_MODAL);
+    }
+
+    private static void removeExistingModal(ViewGroup decor) {
+        View existing = decor.findViewWithTag(TAG_MODAL);
+        if (existing != null && existing.getParent() instanceof ViewGroup) {
+            ((ViewGroup) existing.getParent()).removeView(existing);
+        }
+    }
+
+    private static String formatTimerClock(long elapsedMs) {
+        long totalSec = Math.max(0L, elapsedMs / 1000L);
+        long min = totalSec / 60L;
+        long sec = totalSec % 60L;
+        return (min < 10L ? "0" : "") + min + ":" + (sec < 10L ? "0" : "") + sec;
+    }
+
+    private static String formatElapsed(long elapsedMs) {
+        long totalSec = Math.max(0L, elapsedMs / 1000L);
+        if (totalSec < 60L) return totalSec + " с";
+        long rem = totalSec % 60L;
+        return (totalSec / 60L) + ":" + (rem < 10L ? "0" : "") + rem;
     }
 
     private static int extractNavBottomInset(WindowInsets insets) {
@@ -708,9 +1531,6 @@ public final class VoiceDictationOverlay {
         } catch (Throwable ignored) {}
         int effectiveInset = Math.max(0, inset - hostPadBottom);
 
-        // Also measure gap between Gboard's own docked keyboard body and the bottom of host:
-        // on Android 15+ edge-to-edge IME windows, inputArea reaches the physical screen bottom
-        // while Gboard's keyboard_body_view_holder stops right above the 3-button/gesture nav bar.
         if (host != null && host.getHeight() > 0) {
             int[] hostLoc = new int[2];
             host.getLocationOnScreen(hostLoc);
@@ -840,199 +1660,6 @@ public final class VoiceDictationOverlay {
         return best;
     }
 
-    public static void updateLevel(InputMethodService ims, int level, long elapsedMs) {
-        if (ims == null) return;
-        MAIN.post(() -> {
-            try {
-                if (!VoiceRuntime.isRecording() || VoiceRuntime.isPaused()) return;
-                Dialog window = ims.getWindow();
-                if (window == null || window.getWindow() == null) return;
-                View decorView = window.getWindow().getDecorView();
-                if (!(decorView instanceof ViewGroup)) return;
-                View modal = ((ViewGroup) decorView).findViewWithTag(TAG_MODAL);
-                if (modal == null) return;
-
-                int clamped = Math.max(0, Math.min(100, level));
-                View wf = modal.findViewWithTag(TAG_WAVEFORM);
-                if (wf instanceof WaveformView) {
-                    ((WaveformView) wf).pushLevel(clamped / 100f);
-                }
-                View bar = modal.findViewWithTag(TAG_LEVEL);
-                if (bar instanceof ProgressBar) {
-                    ((ProgressBar) bar).setProgress(clamped);
-                }
-                View timer = modal.findViewWithTag(TAG_TIMER);
-                if (timer instanceof TextView) {
-                    ((TextView) timer).setText(formatTimerClock(elapsedMs));
-                } else {
-                    // Compact PTT mode updates status with elapsed seconds
-                    View status = modal.findViewWithTag(TAG_STATUS);
-                    if (status instanceof TextView) {
-                        ((TextView) status).setText("Слушаю… " + formatElapsed(elapsedMs));
-                    }
-                }
-            } catch (Throwable ignored) {}
-        });
-    }
-
-    public static void setPaused(InputMethodService ims, boolean paused, long elapsedMs) {
-        if (ims == null) return;
-        MAIN.post(() -> {
-            try {
-                Dialog window = ims.getWindow();
-                if (window == null || window.getWindow() == null) return;
-                View decorView = window.getWindow().getDecorView();
-                if (!(decorView instanceof ViewGroup)) return;
-                View modal = ((ViewGroup) decorView).findViewWithTag(TAG_MODAL);
-                if (modal == null) return;
-
-                View icon = modal.findViewWithTag(TAG_PAUSE_ICON);
-                if (icon instanceof PausePlayIconView) {
-                    ((PausePlayIconView) icon).setPaused(paused);
-                }
-                View box = modal.findViewWithTag(TAG_PAUSE_BOX);
-                if (box != null) {
-                    GradientDrawable bg = new GradientDrawable();
-                    bg.setShape(GradientDrawable.OVAL);
-                    bg.setColor(paused ? COLOR_DONE_BLUE : COLOR_REC_RED);
-                    box.setBackground(bg);
-                }
-                View timer = modal.findViewWithTag(TAG_TIMER);
-                if (timer instanceof TextView) {
-                    ((TextView) timer).setText(formatTimerClock(elapsedMs));
-                }
-                View status = modal.findViewWithTag(TAG_STATUS);
-                if (status instanceof TextView) {
-                    ((TextView) status).setText(paused ? "На паузе" : "Слушаю…");
-                }
-                View bar = modal.findViewWithTag(TAG_LEVEL);
-                if (bar instanceof ProgressBar && paused) {
-                    ((ProgressBar) bar).setProgress(0);
-                }
-            } catch (Throwable ignored) {}
-        });
-    }
-
-    private static String formatTimerClock(long elapsedMs) {
-        long totalSec = Math.max(0L, elapsedMs / 1000L);
-        long min = totalSec / 60L;
-        long sec = totalSec % 60L;
-        return (min < 10L ? "0" : "") + min + ":" + (sec < 10L ? "0" : "") + sec;
-    }
-
-    private static String formatElapsed(long elapsedMs) {
-        long totalSec = Math.max(0L, elapsedMs / 1000L);
-        if (totalSec < 60L) return totalSec + " с";
-        long rem = totalSec % 60L;
-        return (totalSec / 60L) + ":" + (rem < 10L ? "0" : "") + rem;
-    }
-
-    public static void updateTranscript(InputMethodService ims, String text) {
-        if (ims == null) return;
-        MAIN.post(() -> {
-            try {
-                Dialog window = ims.getWindow();
-                if (window == null || window.getWindow() == null) return;
-                View decorView = window.getWindow().getDecorView();
-                if (!(decorView instanceof ViewGroup)) return;
-                View modal = ((ViewGroup) decorView).findViewWithTag(TAG_MODAL);
-                if (modal == null) return;
-                View preview = modal.findViewWithTag(TAG_PREVIEW);
-                View scrollView = modal.findViewWithTag(TAG_PREVIEW_SCROLL);
-                if (preview instanceof TextView) {
-                    if (scrollView != null) scrollView.setVisibility(View.VISIBLE);
-                    TextView tv = (TextView) preview;
-                    tv.setText(text == null ? "" : text);
-                    tv.setVisibility(View.VISIBLE);
-                    if (scrollView instanceof ScrollView) {
-                        final ScrollView sv = (ScrollView) scrollView;
-                        sv.post(() -> sv.fullScroll(View.FOCUS_DOWN));
-                    }
-                } else {
-                    // Direct-editor mode: show latest live phrase in compact status line
-                    View status = modal.findViewWithTag(TAG_STATUS);
-                    if (status instanceof TextView && text != null && !text.isEmpty()) {
-                        ((TextView) status).setText(text);
-                    }
-                }
-            } catch (Throwable ignored) {}
-        });
-    }
-
-    public static void flashCopyFeedback(InputMethodService ims, String statusText) {
-        if (ims == null) return;
-        MAIN.post(() -> {
-            try {
-                Dialog window = ims.getWindow();
-                if (window == null || window.getWindow() == null) return;
-                View decorView = window.getWindow().getDecorView();
-                if (!(decorView instanceof ViewGroup)) return;
-                View modal = ((ViewGroup) decorView).findViewWithTag(TAG_MODAL);
-                if (modal == null) return;
-                View status = modal.findViewWithTag(TAG_STATUS);
-                if (status instanceof TextView && statusText != null) {
-                    ((TextView) status).setText(statusText);
-                }
-                View copyBtn = modal.findViewWithTag(TAG_COPY_BTN);
-                if (copyBtn instanceof TextView) {
-                    final TextView tv = (TextView) copyBtn;
-                    tv.setText("\u2713 Скопировано");
-                    MAIN.postDelayed(() -> {
-                        try {
-                            if (tv.isAttachedToWindow()) {
-                                tv.setText("Копировать");
-                            }
-                        } catch (Throwable ignored) {}
-                    }, 1500L);
-                }
-            } catch (Throwable ignored) {}
-        });
-    }
-
-    public static void setStatus(InputMethodService ims, String text) {
-        if (ims == null) return;
-        MAIN.post(() -> {
-            try {
-                Dialog window = ims.getWindow();
-                if (window == null || window.getWindow() == null) return;
-                View decorView = window.getWindow().getDecorView();
-                if (!(decorView instanceof ViewGroup)) return;
-                View modal = ((ViewGroup) decorView).findViewWithTag(TAG_MODAL);
-                if (modal == null) return;
-                View status = modal.findViewWithTag(TAG_STATUS);
-                if (status instanceof TextView) ((TextView) status).setText(text);
-                if (text != null && text.startsWith("Распознаю")) {
-                    View pttHint = modal.findViewWithTag(TAG_PTT_HINT);
-                    if (pttHint != null) {
-                        pttHint.setVisibility(View.GONE);
-                    }
-                    View bar = modal.findViewWithTag(TAG_LEVEL);
-                    if (bar instanceof ProgressBar) {
-                        ProgressBar pb = (ProgressBar) bar;
-                        pb.setIndeterminateTintList(ColorStateList.valueOf(0xFF5A9BFF));
-                        pb.setIndeterminate(true);
-                    }
-                }
-            } catch (Throwable ignored) {}
-        });
-    }
-
-    public static void dismiss(InputMethodService ims) {
-        if (ims == null) return;
-        MAIN.post(() -> {
-            try {
-                Dialog window = ims.getWindow();
-                if (window == null || window.getWindow() == null) return;
-                View decorView = window.getWindow().getDecorView();
-                if (!(decorView instanceof ViewGroup)) return;
-                View modal = ((ViewGroup) decorView).findViewWithTag(TAG_MODAL);
-                if (modal != null && modal.getParent() instanceof ViewGroup) {
-                    ((ViewGroup) modal.getParent()).removeView(modal);
-                }
-            } catch (Throwable ignored) {}
-        });
-    }
-
     private static FrameLayout findBestFrameHost(ViewGroup root) {
         if (root == null) return null;
         View inputArea = root.findViewById(android.R.id.inputArea);
@@ -1045,186 +1672,7 @@ public final class VoiceDictationOverlay {
         return null;
     }
 
-    private static boolean isDark(Context ctx) {
-        int mode = ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        return mode == Configuration.UI_MODE_NIGHT_YES;
-    }
-
     private static int dp(Context ctx, int value) {
-        return Math.round(value * ctx.getResources().getDisplayMetrics().density);
-    }
-
-    private static final class PausePlayIconView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path path = new Path();
-        private final RectF r1 = new RectF();
-        private final RectF r2 = new RectF();
-        private final float d;
-        private boolean isPaused = false;
-
-        PausePlayIconView(Context ctx, int color) {
-            super(ctx);
-            d = ctx.getResources().getDisplayMetrics().density;
-            paint.setColor(color);
-            paint.setStyle(Paint.Style.FILL);
-        }
-
-        void setPaused(boolean pausedState) {
-            this.isPaused = pausedState;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float cx = w / 2f;
-            float cy = h / 2f;
-            if (!isPaused) {
-                float barW = 4.2f * d;
-                float barH = 15f * d;
-                float gap = 4.2f * d;
-                float cr = 1.5f * d;
-                r1.set(cx - gap / 2f - barW, cy - barH / 2f, cx - gap / 2f, cy + barH / 2f);
-                r2.set(cx + gap / 2f, cy - barH / 2f, cx + gap / 2f + barW, cy + barH / 2f);
-                canvas.drawRoundRect(r1, cr, cr, paint);
-                canvas.drawRoundRect(r2, cr, cr, paint);
-            } else {
-                float sz = 7.5f * d;
-                float ox = 1.5f * d;
-                path.reset();
-                path.moveTo(cx - sz * 0.7f + ox, cy - sz);
-                path.lineTo(cx + sz + ox, cy);
-                path.lineTo(cx - sz * 0.7f + ox, cy + sz);
-                path.close();
-                canvas.drawPath(path, paint);
-            }
-        }
-    }
-
-    private static final class EnterIconView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path path = new Path();
-        private final float d;
-
-        EnterIconView(Context ctx, int color) {
-            super(ctx);
-            d = ctx.getResources().getDisplayMetrics().density;
-            paint.setColor(color);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(2f, 2.0f * d));
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float cx = w / 2f;
-            float cy = h / 2f;
-            float iw = 18f * d;
-            float ih = 12f * d;
-            float left = cx - iw / 2f;
-            float right = cx + iw / 2f;
-            float top = cy - ih / 2f;
-            float midY = cy + ih * 0.22f;
-            float head = 4.5f * d;
-
-            path.reset();
-            path.moveTo(right, top);
-            path.lineTo(right, midY);
-            path.lineTo(left, midY);
-            path.moveTo(left + head, midY - head);
-            path.lineTo(left, midY);
-            path.lineTo(left + head, midY + head);
-            canvas.drawPath(path, paint);
-        }
-    }
-
-    private static final class BackspaceIconView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path path = new Path();
-        private final float d;
-
-        BackspaceIconView(Context ctx, int color) {
-            super(ctx);
-            d = ctx.getResources().getDisplayMetrics().density;
-            paint.setColor(color);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(2f, 2.0f * d));
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float cx = w / 2f;
-            float cy = h / 2f;
-            float iw = 20f * d;
-            float ih = 14f * d;
-            float left = cx - iw / 2f;
-            float right = cx + iw / 2f;
-            float top = cy - ih / 2f;
-            float bottom = cy + ih / 2f;
-            float tipX = left + 5.5f * d;
-
-            path.reset();
-            path.moveTo(left, cy);
-            path.lineTo(tipX, top);
-            path.lineTo(right, top);
-            path.lineTo(right, bottom);
-            path.lineTo(tipX, bottom);
-            path.close();
-
-            float xCx = cx + 2.2f * d;
-            float xR = 3.0f * d;
-            path.moveTo(xCx - xR, cy - xR);
-            path.lineTo(xCx + xR, cy + xR);
-            path.moveTo(xCx + xR, cy - xR);
-            path.lineTo(xCx - xR, cy + xR);
-            canvas.drawPath(path, paint);
-        }
-    }
-
-    private static final class WaveformView extends View {
-        private static final int BARS = 14;
-        private final float[] levels = new float[BARS];
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
-
-        WaveformView(Context ctx, boolean dark) {
-            super(ctx);
-            paint.setColor(dark ? 0xFF60A5FA : 0xFF2563EB);
-            for (int i = 0; i < BARS; i++) levels[i] = 0.15f;
-        }
-
-        void pushLevel(float lvl) {
-            System.arraycopy(levels, 1, levels, 0, BARS - 1);
-            levels[BARS - 1] = Math.max(0.12f, Math.min(1f, lvl));
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float slot = (float) w / BARS;
-            float barW = Math.max(3f, slot * 0.52f);
-            float r = barW / 2f;
-            for (int i = 0; i < BARS; i++) {
-                float bh = Math.max(barW, h * levels[i]);
-                float cx = i * slot + slot / 2f;
-                float top = (h - bh) / 2f;
-                rect.set(cx - barW / 2f, top, cx + barW / 2f, top + bh);
-                canvas.drawRoundRect(rect, r, r, paint);
-            }
-        }
+        return VoicePanelTheme.dp(ctx, value);
     }
 }

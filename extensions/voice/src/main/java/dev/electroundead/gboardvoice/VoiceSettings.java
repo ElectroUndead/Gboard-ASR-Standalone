@@ -53,6 +53,7 @@ public final class VoiceSettings {
     public static final String KEY_IOS_SOUNDS_ENABLED = "ios_sounds_enabled";
     public static final String KEY_IOS_SOUNDS_VOLUME = "ios_sounds_volume";
     public static final String KEY_MIC_SENSITIVITY = "mic_sensitivity";
+    public static final String KEY_PANEL_CONFIG = "dictation_panel_config_json";
     private static final int MAX_HISTORY_ENTRIES = 100;
 
     public static final class HistoryEntry {
@@ -324,6 +325,22 @@ public final class VoiceSettings {
 
     public static void setIosSoundsVolume(Context ctx, int volumePct) {
         prefs(ctx).edit().putInt(KEY_IOS_SOUNDS_VOLUME, Math.max(0, Math.min(100, volumePct))).apply();
+    }
+
+    public static VoicePanelConfig getPanelConfig(Context ctx) {
+        if (ctx == null) return VoicePanelConfig.defaultConfig();
+        return VoicePanelConfig.fromJson(prefs(ctx).getString(KEY_PANEL_CONFIG, null));
+    }
+
+    public static void setPanelConfig(Context ctx, VoicePanelConfig config) {
+        if (ctx == null) return;
+        VoicePanelConfig safe = config == null ? VoicePanelConfig.defaultConfig() : config;
+        prefs(ctx).edit().putString(KEY_PANEL_CONFIG, safe.toJson()).apply();
+    }
+
+    public static void resetPanelConfig(Context ctx) {
+        if (ctx == null) return;
+        prefs(ctx).edit().remove(KEY_PANEL_CONFIG).apply();
     }
 
     public static boolean isInterceptEnabled(Context ctx) {

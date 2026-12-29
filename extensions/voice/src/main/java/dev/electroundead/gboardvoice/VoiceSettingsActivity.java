@@ -107,6 +107,7 @@ public final class VoiceSettingsActivity extends Activity {
     private View sharedFolderRowView;
     private View sharedFolderDividerView;
     private TextView historySummaryView;
+    private TextView panelPresetValueView;
     private TextView cloudSummaryView;
     private TextView modelStatusView;
     private TextView dictStatusView;
@@ -148,6 +149,7 @@ public final class VoiceSettingsActivity extends Activity {
         refreshInsertTargetLabel();
         refreshMicSensitivityLabel();
         refreshHistorySummary();
+        refreshPanelPresetLabel();
         refreshCloudSummary();
         refreshModelStatus();
         refreshDictStatus();
@@ -347,6 +349,26 @@ public final class VoiceSettingsActivity extends Activity {
             addDivider(voiceCard);
             historySummaryView = addMenuRow(voiceCard, "История диктовок", "", this::showHistoryDialog);
             root.addView(voiceCard);
+
+            // === SECTION 1B: ПАНЕЛЬ ДИКТОВКИ ===
+            root.addView(makeGroupLabel("Панель диктовки"));
+            LinearLayout panelCard = makeGroupCard();
+            panelPresetValueView = addMenuRow(
+                    panelCard,
+                    "Пресет панели",
+                    "",
+                    this::showPanelPresetDialog);
+            addDivider(panelCard);
+            addMenuRow(
+                    panelCard,
+                    "Сбросить к стандарту",
+                    "Вернуть все блоки, кнопки и оформление панели по умолчанию",
+                    () -> {
+                        VoiceSettings.resetPanelConfig(this);
+                        refreshPanelPresetLabel();
+                        Toast.makeText(this, "Панель диктовки сброшена к стандарту", Toast.LENGTH_SHORT).show();
+                    });
+            root.addView(panelCard);
         }
 
         // === SECTION 2: УПРАВЛЕНИЕ С КЛАВИАТУРЫ ===
@@ -622,6 +644,7 @@ public final class VoiceSettingsActivity extends Activity {
         refreshInsertTargetLabel();
         refreshMicSensitivityLabel();
         refreshHistorySummary();
+        refreshPanelPresetLabel();
         refreshCloudSummary();
         refreshModelStatus();
         refreshDictStatus();
@@ -995,6 +1018,36 @@ public final class VoiceSettingsActivity extends Activity {
         } else {
             micSensitivityValueView.setText("Авто • баланс для большинства телефонов");
         }
+    }
+
+    private void showPanelPresetDialog() {
+        final String[] ids = VoicePanelConfig.PRESET_IDS;
+        String[] labels = {
+                "Стандарт (классическая раскладка Gboard ASR)",
+                "Минимализм (компактная капсула без лишних кнопок)",
+                "Редактор (высокая панель: вставка, пунктуация, язык)",
+                "Одна рука (крупная пауза справа, жидкое стекло)"
+        };
+        String subtitle = "Тонкая настройка кнопок, блоков и цветов доступна прямо на панели диктовки по кнопке карандаша или удержанию фона.";
+        String cur = VoiceSettings.getPanelConfig(this).presetId;
+        int checked = -1;
+        for (int i = 0; i < ids.length; i++) {
+            if (ids[i].equals(cur)) {
+                checked = i;
+                break;
+            }
+        }
+        showMorpheChoiceDialog("Пресет панели диктовки", subtitle, labels, checked, which -> {
+            VoiceSettings.setPanelConfig(this, VoicePanelConfig.fromPreset(ids[which]));
+            refreshPanelPresetLabel();
+            Toast.makeText(this, "Выбран пресет: " + VoicePanelConfig.getPresetLabel(ids[which]),
+                    Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void refreshPanelPresetLabel() {
+        if (panelPresetValueView == null) return;
+        panelPresetValueView.setText(VoiceSettings.getPanelConfig(this).describeSummary());
     }
 
     private void refreshHistorySummary() {
