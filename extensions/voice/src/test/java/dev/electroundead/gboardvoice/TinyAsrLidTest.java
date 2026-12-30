@@ -130,4 +130,47 @@ public class TinyAsrLidTest {
         assertArrayEquals(new String[]{"uz", "uz-Latn"},
                 TinyAsrModelManager.resolvePackAndLang(withUzZh, withUzZh.get(0), "uz"));
     }
+
+    @Test
+    public void autoFallbackPrefersEnabledBundleOverUnselectedKeyboardLayout() {
+        java.util.List<String> ruUz = java.util.Arrays.asList("ru", "uz-Latn");
+        // Keyboard layout is en_US, which is NOT in RU+UZ bundle -> must fall back to "ru", NOT "en"
+        assertEquals("ru", TinyAsrModelManager.resolveFallbackLanguageForEnabled(ruUz, "en_US"));
+        assertEquals("ru", TinyAsrModelManager.resolveFallbackLanguageForEnabled(ruUz, "ru-RU"));
+        assertEquals("uz-Latn", TinyAsrModelManager.resolveFallbackLanguageForEnabled(ruUz, "uz_UZ"));
+        assertEquals("ru", TinyAsrModelManager.resolveFallbackLanguageForEnabled(ruUz, null));
+    }
+
+    @Test
+    public void hasValidFileHeaderValidatesTzfTinylidAndOnnxMagicBytes() throws Exception {
+        java.io.File dir = java.nio.file.Files.createTempDirectory("tinyasr_hdr_test").toFile();
+        try {
+            java.io.File goodTzf = new java.io.File(dir, "en-ru-uk.tzf");
+            java.nio.file.Files.write(goodTzf.toPath(), new byte[]{'T', 'Z', 'F', '3', 0, 1});
+            assertTrue(TinyAsrModelManager.hasValidFileHeader(goodTzf));
+
+            java.io.File badTzf = new java.io.File(dir, "uz.tzf");
+            java.nio.file.Files.write(badTzf.toPath(), new byte[]{'<', 'h', 't', 'm', 'l', '>'});
+            assertFalse(TinyAsrModelManager.hasValidFileHeader(badTzf));
+
+            java.io.File goodLid = new java.io.File(dir, "tinylid.bin");
+            java.nio.file.Files.write(goodLid.toPath(), new byte[]{'T', 'L', 'I', 'D', 1, 0});
+            assertTrue(TinyAsrModelManager.hasValidFileHeader(goodLid));
+
+            java.io.File badLid = new java.io.File(dir, "tinylid.bin.part");
+            java.nio.file.Files.write(badLid.toPath(), new byte[]{0, 0, 0, 0});
+            assertFalse(TinyAsrModelManager.hasValidFileHeader(badLid));
+
+            java.io.File goodOnnx = new java.io.File(dir, "silero_vad.onnx");
+            java.nio.file.Files.write(goodOnnx.toPath(), new byte[]{0x08, 0x08, 0x12, 0x06});
+            assertTrue(TinyAsrModelManager.hasValidFileHeader(goodOnnx));
+
+            java.io.File badOnnx = new java.io.File(dir, "silero_vad.onnx.part");
+            java.nio.file.Files.write(badOnnx.toPath(), new byte[]{0x1f, (byte) 0x8b, 0x08, 0x00});
+            assertFalse(TinyAsrModelManager.hasValidFileHeader(badOnnx));
+        } finally {
+            for (java.io.File f : dir.listFiles()) f.delete();
+            dir.delete();
+        }
+    }
 }

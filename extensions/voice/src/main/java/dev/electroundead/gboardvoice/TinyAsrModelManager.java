@@ -540,12 +540,78 @@ public final class TinyAsrModelManager {
         return null;
     }
 
+    static boolean isLanguageInEnabledList(List<String> enabledLangs, String lang) {
+        if (enabledLangs == null || enabledLangs.isEmpty() || lang == null || lang.trim().isEmpty()) {
+            return false;
+        }
+        String norm = lang.trim().replace('_', '-').toLowerCase(Locale.US);
+        int dash = norm.indexOf('-');
+        String base = dash > 0 ? norm.substring(0, dash) : norm;
+        for (String code : enabledLangs) {
+            if (code == null) continue;
+            String low = code.toLowerCase(Locale.US);
+            if (low.equals(norm) || low.equals(base) || low.startsWith(base + "-")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static String normalizeBaseCodeUpper(String lang) {
+        if (lang == null || lang.trim().isEmpty()) return "";
+        String norm = lang.trim().replace('_', '-');
+        int dash = norm.indexOf('-');
+        return (dash > 0 ? norm.substring(0, dash) : norm).toUpperCase(Locale.US);
+    }
+
+    /**
+     * Returns a concise hint when the active keyboard layout is not part of the user's
+     * enabled TinyASR bundle (e.g. "Раскладка EN не в связке (RU, UZ) → RU"), or null if aligned.
+     */
+    public static String buildLayoutMismatchHint(Context ctx) {
+        String layoutLang = resolveKeyboardLayoutLanguage(ctx);
+        if (layoutLang == null || layoutLang.trim().isEmpty()) return null;
+        List<String> enabled = resolveRuntimeEnabledLanguages(ctx);
+        if (enabled == null || enabled.isEmpty() || isLanguageInEnabledList(enabled, layoutLang)) {
+            return null;
+        }
+        String layoutShort = normalizeBaseCodeUpper(layoutLang);
+        String fallbackShort = normalizeBaseCodeUpper(enabled.get(0));
+        String bundle = formatReadyLanguagesSummary(ctx);
+        return "Раскладка " + layoutShort + " не в связке (" + bundle + ") \u2192 " + fallbackShort;
+    }
+
+    public static String formatCurrentLayoutShort(Context ctx) {
+        return normalizeBaseCodeUpper(resolveKeyboardLayoutLanguage(ctx));
+    }
+
+    static String resolveFallbackLanguageForEnabled(List<String> enabledLangs, String layoutLang) {
+        if (enabledLangs == null || enabledLangs.isEmpty()) {
+            return (layoutLang == null || layoutLang.trim().isEmpty()) ? "ru" : layoutLang.trim();
+        }
+        if (layoutLang != null && !layoutLang.trim().isEmpty()) {
+            String norm = layoutLang.trim().replace('_', '-').toLowerCase(Locale.US);
+            int dash = norm.indexOf('-');
+            String base = dash > 0 ? norm.substring(0, dash) : norm;
+            for (String code : enabledLangs) {
+                if (code == null) continue;
+                String low = code.toLowerCase(Locale.US);
+                if (low.equals(norm) || low.equals(base) || low.startsWith(base + "-")) {
+                    return code;
+                }
+            }
+        }
+        return enabledLangs.get(0);
+    }
+
     public static String resolveEffectiveLanguage(Context ctx) {
         String configured = VoiceSettings.getTinyAsrLanguage(ctx);
         if (VoiceSettings.TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(configured)
                 || VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(configured)) {
             String layoutLang = resolveKeyboardLayoutLanguage(ctx);
-            return resolveModelForLanguage(ctx, layoutLang).lang;
+            List<String> enabled = resolveRuntimeEnabledLanguages(ctx);
+            String picked = resolveFallbackLanguageForEnabled(enabled, layoutLang);
+            return resolveModelForLanguage(ctx, picked).lang;
         }
         return resolveModelForLanguage(ctx, configured).lang;
     }
@@ -622,8 +688,29 @@ public final class TinyAsrModelManager {
         return null;
     }
 
+    static boolean hasValidFileHeader(File f) {
+        if (f == null || !f.isFile() || f.length() < 4L) return false;
+        String name = f.getName().toLowerCase(Locale.US);
+        byte[] hdr = new byte[4];
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+            if (fis.read(hdr) < 4) return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+        if (name.endsWith(".tzf") || name.endsWith(".tzf.part")) {
+            return hdr[0] == 'T' && hdr[1] == 'Z' && hdr[2] == 'F';
+        }
+        if (name.contains("tinylid")) {
+            return hdr[0] == 'T' && hdr[1] == 'L' && hdr[2] == 'I' && hdr[3] == 'D';
+        }
+        if (name.endsWith(".onnx") || name.endsWith(".onnx.part")) {
+            return hdr[0] == 0x08;
+        }
+        return true;
+    }
+
     private static boolean isValidFile(File f, long minBytes) {
-        return f != null && f.isFile() && f.length() >= minBytes;
+        return f != null && f.isFile() && f.length() >= minBytes && hasValidFileHeader(f);
     }
 
     public static File downloadPack(
@@ -708,6 +795,7 @@ public final class TinyAsrModelManager {
             }
             lastFile = modelTarget;
         }
+        TinyAsrNative.unload();
         return lastFile;
     }
 
@@ -791,6 +879,10 @@ public final class TinyAsrModelManager {
             if (written < minBytes) {
                 tmp.delete();
                 throw new IllegalStateException("Скачанный файл слишком мал (" + written + " байт)");
+            }
+            if (!hasValidFileHeader(tmp)) {
+                tmp.delete();
+                throw new IllegalStateException("Файл " + target.getName() + " повреждён (неверный заголовок)");
             }
             if (target.exists()) target.delete();
             if (!tmp.renameTo(target)) {

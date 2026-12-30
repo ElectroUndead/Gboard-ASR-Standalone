@@ -271,13 +271,13 @@ public final class VoicePanelConfig {
                     ACTION_CANCEL, ACTION_BACKSPACE_WORD, ACTION_LANGUAGE, ACTION_NEWLINE, ACTION_DONE));
         } else if (PRESET_ONE_HAND.equals(id)) {
             presetId = PRESET_ONE_HAND;
-            heightPreset = HEIGHT_STANDARD;
-            heightScale = HEIGHT_SCALE_STANDARD;
+            heightPreset = HEIGHT_COMPACT;
+            heightScale = HEIGHT_SCALE_COMPACT;
             handMode = HAND_RIGHT;
             widthPercent = WIDTH_ONE_HAND_DEFAULT;
             bottomOffsetDp = 0;
             showTopBar = true;
-            showStatus = true;
+            showStatus = false;
             showWaveform = true;
             showTimer = true;
             showToolsRow = true;
@@ -286,10 +286,10 @@ public final class VoicePanelConfig {
             indicatorStyle = INDICATOR_CAPSULE;
             surfaceStyle = SURFACE_GLASS;
             accentColor = ACCENT_EMERALD;
-            buttonLabelStyle = BUTTON_STYLE_AUTO;
+            buttonLabelStyle = BUTTON_STYLE_ICONS;
             matchKeyboardHeight = false;
             row1.addAll(Arrays.asList(ACTION_PASTE, ACTION_CLEAR, ACTION_NEWLINE, ACTION_SEND));
-            row2.addAll(Arrays.asList(ACTION_BACKSPACE_WORD, ACTION_DONE));
+            row2.addAll(Arrays.asList(ACTION_CANCEL, ACTION_BACKSPACE_WORD, ACTION_DONE));
         } else {
             presetId = PRESET_STANDARD;
             heightPreset = HEIGHT_STANDARD;

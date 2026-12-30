@@ -27,6 +27,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -73,7 +74,7 @@ public final class VoiceSettingsActivity extends Activity {
             {VoiceSettings.PROVIDER_STOCK, "Штатный Gboard"}
     };
 
-    // Adaptive DayNight palette matching GboardSamsung One UI / Material 3 style
+    // Adaptive Material 3 Expressive DayNight palette (Dynamic Color on Android 12+)
     private boolean isDark;
     private int colorBg;
     private int colorCard;
@@ -81,6 +82,14 @@ public final class VoiceSettingsActivity extends Activity {
     private int colorTextPrimary;
     private int colorTextSecondary;
     private int colorAccent;
+    private int colorPrimaryContainer;
+    private int colorOnPrimaryContainer;
+    private int colorSecondaryContainer;
+    private int colorOnSecondaryContainer;
+    private int colorTertiaryContainer;
+    private int colorOnTertiaryContainer;
+    private int colorWarmContainer;
+    private int colorOnWarmContainer;
     private int colorOk;
     private int colorWarn;
     private int colorRipple;
@@ -88,6 +97,14 @@ public final class VoiceSettingsActivity extends Activity {
     private int colorCardElevated;
     private int colorBtnPrimaryBg;
     private int colorBtnDangerBg;
+
+    private static final int TONE_PRIMARY = 0;
+    private static final int TONE_SECONDARY = 1;
+    private static final int TONE_TERTIARY = 2;
+    private static final int TONE_WARM = 3;
+
+    private LinearLayout engineGroupView;
+    private TextView topEngineBadgeView;
 
     private TextView providerValueView;
     private TextView variantValueView;
@@ -108,6 +125,7 @@ public final class VoiceSettingsActivity extends Activity {
     private View sharedFolderDividerView;
     private TextView historySummaryView;
     private TextView panelPresetValueView;
+    private TextView panelButtonStyleValueView;
     private TextView cloudSummaryView;
     private TextView modelStatusView;
     private View quickStartCardView;
@@ -157,36 +175,61 @@ public final class VoiceSettingsActivity extends Activity {
         refreshIosSoundsVolumeLabel();
     }
 
+    private int resolveSysColor(int resId, int fallback) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                return getColor(resId);
+            } catch (Throwable ignored) {}
+        }
+        return fallback;
+    }
+
     private void initPalette() {
         int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         isDark = (night == Configuration.UI_MODE_NIGHT_YES);
         if (isDark) {
-            colorBg = 0xFF0B0E14;
-            colorCard = 0xFF161B24;
-            colorCardElevated = 0xFF1E2532;
-            colorDivider = 0xFF232B38;
-            colorTextPrimary = 0xFFEDF1F7;
-            colorTextSecondary = 0xFF8592A6;
-            colorAccent = 0xFF7AB2FF;
-            colorOk = 0xFF34D399;
+            colorBg = resolveSysColor(android.R.color.system_neutral1_900, 0xFF111318);
+            colorCard = resolveSysColor(android.R.color.system_neutral1_800, 0xFF1C2028);
+            colorCardElevated = resolveSysColor(android.R.color.system_neutral2_800, 0xFF252A34);
+            colorDivider = resolveSysColor(android.R.color.system_neutral2_700, 0xFF2E3440);
+            colorTextPrimary = resolveSysColor(android.R.color.system_neutral1_50, 0xFFECEFF6);
+            colorTextSecondary = resolveSysColor(android.R.color.system_neutral2_200, 0xFFA2ACC0);
+            colorAccent = resolveSysColor(android.R.color.system_accent1_200, 0xFFA8C7FA);
+            colorPrimaryContainer = resolveSysColor(android.R.color.system_accent1_700, 0xFF213C66);
+            colorOnPrimaryContainer = resolveSysColor(android.R.color.system_accent1_100, 0xFFD6E3FF);
+            colorSecondaryContainer = resolveSysColor(android.R.color.system_accent2_700, 0xFF2C3B50);
+            colorOnSecondaryContainer = resolveSysColor(android.R.color.system_accent2_100, 0xFFDCE4F2);
+            colorTertiaryContainer = resolveSysColor(android.R.color.system_accent3_700, 0xFF1B4540);
+            colorOnTertiaryContainer = resolveSysColor(android.R.color.system_accent3_100, 0xFFC5F2EA);
+            colorWarmContainer = 0xFF4B2435;
+            colorOnWarmContainer = 0xFFFFD8E4;
+            colorOk = 0xFF5EEAD4;
             colorWarn = 0xFFF28B82;
             colorRipple = 0x26FFFFFF;
-            colorBtnSecondary = 0xFF232A36;
-            colorBtnPrimaryBg = 0xFF1F3354;
-            colorBtnDangerBg = 0xFF3A1F26;
+            colorBtnSecondary = colorCardElevated;
+            colorBtnPrimaryBg = colorPrimaryContainer;
+            colorBtnDangerBg = 0xFF4A2029;
         } else {
-            colorBg = 0xFFF2F4F8;
+            colorBg = resolveSysColor(android.R.color.system_neutral2_50, 0xFFF3F5FA);
             colorCard = 0xFFFFFFFF;
-            colorCardElevated = 0xFFF5F7FB;
-            colorDivider = 0xFFE6EAF0;
-            colorTextPrimary = 0xFF141820;
-            colorTextSecondary = 0xFF4B5565;
-            colorAccent = 0xFF0A66FF;
+            colorCardElevated = resolveSysColor(android.R.color.system_neutral2_100, 0xFFEAEFF7);
+            colorDivider = resolveSysColor(android.R.color.system_neutral2_200, 0xFFDCE2EC);
+            colorTextPrimary = resolveSysColor(android.R.color.system_neutral1_900, 0xFF191C22);
+            colorTextSecondary = resolveSysColor(android.R.color.system_neutral2_600, 0xFF525C6E);
+            colorAccent = resolveSysColor(android.R.color.system_accent1_600, 0xFF1A5FD1);
+            colorPrimaryContainer = resolveSysColor(android.R.color.system_accent1_100, 0xFFD8E6FF);
+            colorOnPrimaryContainer = resolveSysColor(android.R.color.system_accent1_800, 0xFF0A2E6F);
+            colorSecondaryContainer = resolveSysColor(android.R.color.system_accent2_100, 0xFFE2E8F5);
+            colorOnSecondaryContainer = resolveSysColor(android.R.color.system_accent2_800, 0xFF1D2B42);
+            colorTertiaryContainer = resolveSysColor(android.R.color.system_accent3_100, 0xFFD0F0E9);
+            colorOnTertiaryContainer = resolveSysColor(android.R.color.system_accent3_800, 0xFF0B3D36);
+            colorWarmContainer = 0xFFFFDCE5;
+            colorOnWarmContainer = 0xFF6B1130;
             colorOk = 0xFF047857;
             colorWarn = 0xFFD93025;
             colorRipple = 0x1A000000;
-            colorBtnSecondary = 0xFFE8ECEF;
-            colorBtnPrimaryBg = 0xFFDCE8FF;
+            colorBtnSecondary = colorCardElevated;
+            colorBtnPrimaryBg = colorPrimaryContainer;
             colorBtnDangerBg = 0xFFFCE8E6;
         }
     }
@@ -197,26 +240,25 @@ public final class VoiceSettingsActivity extends Activity {
         outer.setBackgroundColor(colorBg);
         outer.setFitsSystemWindows(true);
 
-        // Top App Bar
+        // Material 3 Expressive Top App Bar
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(8), dp(12), dp(16), dp(8));
+        topBar.setPadding(dp(10), dp(12), dp(16), dp(10));
 
-        TextView backBtn = new TextView(this);
-        backBtn.setText("\u2190");
-        backBtn.setTextColor(colorTextPrimary);
-        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        backBtn.setGravity(Gravity.CENTER);
-        backBtn.setMinimumWidth(dp(44));
-        backBtn.setMinimumHeight(dp(44));
-        backBtn.setBackground(makeRippleBg(Color.TRANSPARENT, dp(22)));
+        FrameLayout backBtn = new FrameLayout(this);
+        backBtn.setBackground(makeRippleBg(colorCard, dp(22)));
+        backBtn.setClickable(true);
+        backBtn.setFocusable(true);
         backBtn.setOnClickListener(v -> finish());
-        topBar.addView(backBtn);
+        View backIcon = VoiceSettingsIcons.createIcon(this, VoiceSettingsIcons.ICON_BACK, colorTextPrimary);
+        FrameLayout.LayoutParams backIconLp = new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER);
+        backBtn.addView(backIcon, backIconLp);
+        topBar.addView(backBtn, new LinearLayout.LayoutParams(dp(42), dp(42)));
 
         LinearLayout titleBox = new LinearLayout(this);
         titleBox.setOrientation(LinearLayout.VERTICAL);
-        titleBox.setPadding(dp(8), 0, 0, 0);
+        titleBox.setPadding(dp(12), 0, dp(8), 0);
         final boolean hasVoice = VoiceFeatures.hasVoiceCore(this);
         final boolean hasOffline = VoiceFeatures.hasAnyOfflineEngine(this);
         final boolean hasSpacebar = VoiceFeatures.hasSpacebarVoice(this);
@@ -227,74 +269,78 @@ public final class VoiceSettingsActivity extends Activity {
         final boolean hasSamsungSounds = VoiceFeatures.hasSamsungCustomKeySounds(this);
 
         TextView title = new TextView(this);
-        title.setText("Gboard ASR Patches");
+        title.setText("Gboard ASR");
         title.setTextColor(colorTextPrimary);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         TextView subtitle = new TextView(this);
         subtitle.setText(VoiceFeatures.buildInstalledModulesSummary(this));
         subtitle.setTextColor(colorTextSecondary);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        subtitle.setMaxLines(1);
+        subtitle.setEllipsize(TextUtils.TruncateAt.END);
         titleBox.addView(title);
         titleBox.addView(subtitle);
         topBar.addView(titleBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (hasVoice) {
+            topEngineBadgeView = new TextView(this);
+            topEngineBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            topEngineBadgeView.setTypeface(Typeface.DEFAULT_BOLD);
+            topEngineBadgeView.setTextColor(colorOnPrimaryContainer);
+            topEngineBadgeView.setPadding(dp(10), dp(5), dp(10), dp(5));
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setColor(colorPrimaryContainer);
+            badgeBg.setCornerRadius(dp(14));
+            topEngineBadgeView.setBackground(badgeBg);
+            topEngineBadgeView.setOnClickListener(v -> showProviderDialog());
+            topBar.addView(topEngineBadgeView);
+        }
         outer.addView(topBar);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(14), dp(4), dp(14), dp(32));
+        root.setPadding(dp(16), dp(2), dp(16), dp(36));
         scroll.addView(root);
         outer.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // === SECTION 1: ГОЛОСОВОЙ ВВОД ===
+        // === SECTION 1: БЫСТРЫЙ СТАРТ + ДВИЖОК И МОДЕЛИ ===
         if (hasVoice) {
             if (hasOffline) {
                 quickStartCardView = buildQuickStartCard();
                 root.addView(quickStartCardView);
             }
-            root.addView(makeGroupLabel("Голосовой ввод"));
-            LinearLayout voiceCard = makeGroupCard();
+            root.addView(makeGroupLabel("Движок и модели"));
+            LinearLayout engineCard = makeGroupCard();
+            engineGroupView = engineCard;
 
-            providerValueView = addMenuRow(voiceCard, "Активный движок", "", this::showProviderDialog);
+            providerValueView = addMenuRow(engineCard, VoiceSettingsIcons.ICON_ENGINE, TONE_PRIMARY,
+                    "Активный движок", "", this::showProviderDialog);
             if (hasOffline) {
-                addDivider(voiceCard);
-                variantDividerView = voiceCard.getChildAt(voiceCard.getChildCount() - 1);
-                variantValueView = addMenuRow(voiceCard, "Вариант офлайн-модели", "", this::showVariantDialog);
-                variantRowView = voiceCard.getChildAt(voiceCard.getChildCount() - 1);
+                variantValueView = addMenuRow(engineCard, VoiceSettingsIcons.ICON_MODEL, TONE_PRIMARY,
+                        "Вариант офлайн-модели", "", this::showVariantDialog);
+                variantRowView = engineCard.getChildAt(engineCard.getChildCount() - 1);
                 if (VoiceFeatures.hasGigaAmEngine(this)) {
-                    addDivider(voiceCard);
-                    multiLangDividerView = voiceCard.getChildAt(voiceCard.getChildCount() - 1);
-                    multiLangValueView = addMenuRow(voiceCard, "Язык GigaAM Multilingual v2", "", this::showMultiLangDialog);
-                    multiLangRowView = voiceCard.getChildAt(voiceCard.getChildCount() - 1);
+                    multiLangValueView = addMenuRow(engineCard, VoiceSettingsIcons.ICON_LANGUAGE, TONE_TERTIARY,
+                            "Язык GigaAM Multilingual v2", "", this::showMultiLangDialog);
+                    multiLangRowView = engineCard.getChildAt(engineCard.getChildCount() - 1);
                 }
                 if (VoiceFeatures.hasTinyAsrEngine(this)) {
-                    addDivider(voiceCard);
-                    tinyLangDividerView = voiceCard.getChildAt(voiceCard.getChildCount() - 1);
-                    tinyLangValueView = addMenuRow(voiceCard, "Язык TinyASR", "", this::showTinyAsrLangDialog);
-                    tinyLangRowView = voiceCard.getChildAt(voiceCard.getChildCount() - 1);
+                    tinyLangValueView = addMenuRow(engineCard, VoiceSettingsIcons.ICON_LANGUAGE, TONE_TERTIARY,
+                            "Язык TinyASR", "", this::showTinyAsrLangDialog);
+                    tinyLangRowView = engineCard.getChildAt(engineCard.getChildCount() - 1);
                 }
-            }
-            addDivider(voiceCard);
-            modeValueView = addMenuRow(voiceCard, "Режим диктовки", "", this::showDictationModeDialog);
-            addDivider(voiceCard);
-            insertTargetValueView = addMenuRow(voiceCard, "Куда писать в стриме", "", this::showInsertTargetDialog);
-            addDivider(voiceCard);
-            micSensitivityValueView = addMenuRow(voiceCard, "Чувствительность микрофона", "", this::showMicSensitivityDialog);
-
-            if (hasOffline) {
-                addDivider(voiceCard);
-                modelBoxDividerView = voiceCard.getChildAt(voiceCard.getChildCount() - 1);
 
                 LinearLayout modelBox = new LinearLayout(this);
                 modelBox.setOrientation(LinearLayout.VERTICAL);
-                modelBox.setPadding(dp(16), dp(12), dp(16), dp(14));
+                modelBox.setPadding(dp(16), dp(14), dp(16), dp(14));
 
                 modelStatusView = new TextView(this);
                 modelStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-                modelStatusView.setPadding(0, 0, 0, dp(8));
+                modelStatusView.setPadding(0, 0, 0, dp(10));
                 modelBox.addView(modelStatusView);
 
                 downloadProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -302,14 +348,14 @@ public final class VoiceSettingsActivity extends Activity {
                 downloadProgress.setVisibility(View.GONE);
                 LinearLayout.LayoutParams progLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                progLp.bottomMargin = dp(8);
+                progLp.bottomMargin = dp(10);
                 modelBox.addView(downloadProgress, progLp);
 
                 LinearLayout btnRow = new LinearLayout(this);
                 btnRow.setOrientation(LinearLayout.HORIZONTAL);
                 downloadBtn = makePillButton("Скачать модель", true);
                 downloadBtn.setOnClickListener(v -> onDownloadClicked());
-                delBtn = makePillButton("Удалить модель", false);
+                delBtn = makePillButton("Удалить", false);
                 delBtn.setOnClickListener(v -> {
                     if (isTinyAsrSelected()) {
                         TinyAsrModelManager.deleteAllModels(this);
@@ -323,15 +369,15 @@ public final class VoiceSettingsActivity extends Activity {
                 btnRow.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
                 btnRow.addView(delBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(42)));
                 modelBox.addView(btnRow);
-                voiceCard.addView(modelBox);
+                addTileToGroup(engineCard, modelBox);
                 modelBoxView = modelBox;
 
-                addDivider(voiceCard);
-                sharedFolderDividerView = voiceCard.getChildAt(voiceCard.getChildCount() - 1);
                 addSwitchRow(
-                        voiceCard,
+                        engineCard,
+                        VoiceSettingsIcons.ICON_FOLDER,
+                        TONE_SECONDARY,
                         "Общая папка /sdcard/GigaAM",
-                        "Модели (GigaAM, TinyASR) и словарь YDIC сохраняются при переустановке Gboard",
+                        "Модели и словарь YDIC сохраняются при переустановке Gboard",
                         VoiceSettings.isUseSharedFolder(this),
                         checked -> {
                             VoiceSettings.setUseSharedFolder(this, checked);
@@ -342,88 +388,128 @@ public final class VoiceSettingsActivity extends Activity {
                             refreshDictStatus();
                             dev.electroundead.gboardvoice.yandexdict.GboardYandexDictRuntime.reloadAsync(this);
                         });
-                sharedFolderRowView = voiceCard.getChildAt(voiceCard.getChildCount() - 1);
+                sharedFolderRowView = engineCard.getChildAt(engineCard.getChildCount() - 1);
             }
-            addDivider(voiceCard);
-            addSwitchRow(
-                    voiceCard,
-                    "Копировать надиктованное в буфер",
-                    "Автоматически копировать каждую распознанную фразу в буфер обмена",
-                    VoiceSettings.isCopyToClipboard(this),
-                    c -> VoiceSettings.setCopyToClipboard(this, c));
-            addDivider(voiceCard);
-            historySummaryView = addMenuRow(voiceCard, "История диктовок", "", this::showHistoryDialog);
-            root.addView(voiceCard);
+            applyExpressiveGroupCorners(engineCard);
+            root.addView(engineCard);
 
-            // === SECTION 1B: ПАНЕЛЬ ДИКТОВКИ ===
-            root.addView(makeGroupLabel("Панель диктовки"));
-            LinearLayout panelCard = makeGroupCard();
-            panelPresetValueView = addMenuRow(
-                    panelCard,
-                    "Пресет панели",
-                    "",
-                    this::showPanelPresetDialog);
-            addDivider(panelCard);
+            // === SECTION 2: ДИКТОВКА И ПАНЕЛЬ ===
+            root.addView(makeGroupLabel("Диктовка и панель"));
+            LinearLayout dictationCard = makeGroupCard();
+            modeValueView = addMenuRow(dictationCard, VoiceSettingsIcons.ICON_STREAM, TONE_SECONDARY,
+                    "Режим диктовки", "", this::showDictationModeDialog);
+            insertTargetValueView = addMenuRow(dictationCard, VoiceSettingsIcons.ICON_TARGET, TONE_SECONDARY,
+                    "Куда писать в стриме", "", this::showInsertTargetDialog);
+            micSensitivityValueView = addMenuRow(dictationCard, VoiceSettingsIcons.ICON_MIC, TONE_PRIMARY,
+                    "Чувствительность микрофона", "", this::showMicSensitivityDialog);
+            panelPresetValueView = addMenuRow(dictationCard, VoiceSettingsIcons.ICON_PANEL, TONE_TERTIARY,
+                    "Пресет панели", "", this::showPanelPresetDialog);
+            panelButtonStyleValueView = addMenuRow(dictationCard, VoiceSettingsIcons.ICON_SPARKLE, TONE_PRIMARY,
+                    "Вид кнопок панели", "", this::showPanelButtonStyleDialog);
             addMenuRow(
-                    panelCard,
-                    "Сбросить к стандарту",
-                    "Вернуть все блоки, кнопки и оформление панели по умолчанию",
+                    dictationCard,
+                    VoiceSettingsIcons.ICON_RESET,
+                    TONE_SECONDARY,
+                    "Сбросить панель к стандарту",
+                    "Вернуть блоки, кнопки и оформление по умолчанию",
                     () -> {
                         VoiceSettings.resetPanelConfig(this);
                         refreshPanelPresetLabel();
                         Toast.makeText(this, "Панель диктовки сброшена к стандарту", Toast.LENGTH_SHORT).show();
                     });
-            root.addView(panelCard);
+            addSwitchRow(
+                    dictationCard,
+                    VoiceSettingsIcons.ICON_COPY,
+                    TONE_SECONDARY,
+                    "Копировать надиктованное в буфер",
+                    "Автоматически копировать каждую распознанную фразу",
+                    VoiceSettings.isCopyToClipboard(this),
+                    c -> VoiceSettings.setCopyToClipboard(this, c));
+            historySummaryView = addMenuRow(dictationCard, VoiceSettingsIcons.ICON_HISTORY, TONE_SECONDARY,
+                    "История диктовок", "", this::showHistoryDialog);
+            applyExpressiveGroupCorners(dictationCard);
+            root.addView(dictationCard);
         }
 
-        // === SECTION 2: УПРАВЛЕНИЕ С КЛАВИАТУРЫ ===
-        if (hasSpacebar) {
-            root.addView(makeGroupLabel("Управление с клавиатуры"));
+        // === SECTION 3: КЛАВИАТУРА И ЯЗЫКИ ===
+        if (hasSpacebar || hasPerAppLang) {
+            root.addView(makeGroupLabel("Клавиатура и управление"));
             LinearLayout spaceCard = makeGroupCard();
-            addSwitchRow(
-                    spaceCard,
-                    "Голос по правой части пробела",
-                    "Удерживайте правый край пробела, пока говорите; отпустили, текст вставился",
-                    VoiceSettings.isSpacebarVoiceEnabled(this),
-                    c -> {
-                        VoiceSettings.setSpacebarVoiceEnabled(this, c);
-                        VoiceSettings.setSpacebarHoldMode(this, true);
-                    });
-            addDivider(spaceCard);
-            addSwitchRow(
-                    spaceCard,
-                    "Скрыть микрофон в шапке",
-                    "Убирает штатную кнопку микрофона с верхней панели Gboard",
-                    VoiceSettings.isHideHeaderMic(this),
-                    c -> VoiceSettings.setHideHeaderMic(this, c));
+            if (hasSpacebar) {
+                addSwitchRow(
+                        spaceCard,
+                        VoiceSettingsIcons.ICON_SPACEBAR,
+                        TONE_PRIMARY,
+                        "Голос по правой части пробела",
+                        "Удерживайте правый край пробела, пока говорите",
+                        VoiceSettings.isSpacebarVoiceEnabled(this),
+                        c -> {
+                            VoiceSettings.setSpacebarVoiceEnabled(this, c);
+                            VoiceSettings.setSpacebarHoldMode(this, true);
+                        });
+                addSwitchRow(
+                        spaceCard,
+                        VoiceSettingsIcons.ICON_MIC_OFF,
+                        TONE_SECONDARY,
+                        "Скрыть микрофон в шапке",
+                        "Убирает штатную кнопку микрофона с верхней панели Gboard",
+                        VoiceSettings.isHideHeaderMic(this),
+                        c -> VoiceSettings.setHideHeaderMic(this, c));
+            }
+            if (hasPerAppLang) {
+                addMenuRow(
+                        spaceCard,
+                        VoiceSettingsIcons.ICON_APPS,
+                        TONE_TERTIARY,
+                        "Язык клавиатуры по приложениям",
+                        "Автовыбор раскладки Gboard для каждого приложения",
+                        () -> {
+                            try {
+                                Intent i = new Intent();
+                                i.setClassName(getPackageName(),
+                                        "dev.electroundead.gboardvoice.applanguage.AppLanguageActivity");
+                                startActivity(i);
+                            } catch (Throwable t) {
+                                Toast.makeText(this, "Не удалось открыть экран языков приложений",
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                        });
+            }
+            applyExpressiveGroupCorners(spaceCard);
             root.addView(spaceCard);
         }
 
-        // === SECTION 3: ОБЛАЧНЫЕ ПРОВАЙДЕРЫ ===
+        // === SECTION 4: ОБЛАЧНЫЕ ПРОВАЙДЕРЫ ===
         if (hasVoice) {
             root.addView(makeGroupLabel("Облачные провайдеры"));
             LinearLayout cloudCard = makeGroupCard();
             cloudSummaryView = addMenuRow(
                     cloudCard,
+                    VoiceSettingsIcons.ICON_CLOUD,
+                    TONE_PRIMARY,
                     "API-ключи (ElevenLabs, Deepgram, Groq)",
                     "",
                     this::showCloudKeysDialog);
-            addDivider(cloudCard);
             addMenuRow(
                     cloudCard,
+                    VoiceSettingsIcons.ICON_PING,
+                    TONE_TERTIARY,
                     "Проверить соединение (пинг)",
                     "Тест ключей ElevenLabs, Deepgram и Groq",
                     this::testCloudConnections);
+            applyExpressiveGroupCorners(cloudCard);
             root.addView(cloudCard);
         }
 
-        // === SECTION 4: ДОПОЛНЕНИЯ И СЛОВАРЬ (YDIC) ===
+        // === SECTION 5: ВНЕШНИЙ СЛОВАРЬ YDIC ===
         if (hasYdic) {
             root.addView(makeGroupLabel("Внешний словарь YDIC"));
             LinearLayout extrasCard = makeGroupCard();
 
             addSwitchRow(
                     extrasCard,
+                    VoiceSettingsIcons.ICON_BOOK,
+                    TONE_TERTIARY,
                     "Внешний офлайн-словарь (YDIC)",
                     "Подсказки префиксов и следующего слова из файла .ydic",
                     dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.isEnabled(this),
@@ -431,24 +517,27 @@ public final class VoiceSettingsActivity extends Activity {
                         dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.setEnabled(this, c);
                         refreshDictStatus();
                     });
-            addDivider(extrasCard);
             addSwitchRow(
                     extrasCard,
-                    "Скрывать штатные подсказки Gboard (YDIC)",
-                    "Убирает стандартную полосу подсказок Gboard, пока активен словарь YDIC",
+                    VoiceSettingsIcons.ICON_EYE_OFF,
+                    TONE_SECONDARY,
+                    "Скрывать штатные подсказки Gboard",
+                    "Убирает стандартную полосу подсказок, пока активен YDIC",
                     dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.isHideStockSuggestions(this),
                     c -> dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.setHideStockSuggestions(this, c));
-            addDivider(extrasCard);
             addSwitchRow(
                     extrasCard,
+                    VoiceSettingsIcons.ICON_SPARKLE,
+                    TONE_PRIMARY,
                     "Автозамена по пробелу (YDIC)",
-                    "Исправлять опечатки по словарю. Чтобы отменить замену, нажмите удаление.",
+                    "Исправлять опечатки по словарю; отмена — клавишей удаления",
                     dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.isAutocorrectEnabled(this),
                     c -> dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.setAutocorrectEnabled(this, c));
             if (!hasOffline) {
-                addDivider(extrasCard);
                 addSwitchRow(
                         extrasCard,
+                        VoiceSettingsIcons.ICON_FOLDER,
+                        TONE_SECONDARY,
                         "Общая папка /sdcard/GigaAM",
                         "Искать и сохранять файл .ydic в /sdcard/GigaAM",
                         VoiceSettings.isUseSharedFolder(this),
@@ -464,10 +553,10 @@ public final class VoiceSettingsActivity extends Activity {
 
             LinearLayout dictBox = new LinearLayout(this);
             dictBox.setOrientation(LinearLayout.VERTICAL);
-            dictBox.setPadding(dp(16), 0, dp(16), dp(14));
+            dictBox.setPadding(dp(16), dp(12), dp(16), dp(14));
             dictStatusView = new TextView(this);
             dictStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            dictStatusView.setPadding(0, 0, 0, dp(8));
+            dictStatusView.setPadding(0, 0, 0, dp(10));
             dictBox.addView(dictStatusView);
 
             LinearLayout dRow = new LinearLayout(this);
@@ -479,7 +568,7 @@ public final class VoiceSettingsActivity extends Activity {
                 i.setType("*/*");
                 startActivityForResult(i, REQ_IMPORT_YDIC);
             });
-            Button delDictBtn = makePillButton("Удалить словарь", false);
+            Button delDictBtn = makePillButton("Удалить", false);
             delDictBtn.setOnClickListener(v -> {
                 boolean ok = dev.electroundead.gboardvoice.yandexdict.GboardYandexDictSettings.deleteDict(this);
                 refreshDictStatus();
@@ -490,40 +579,20 @@ public final class VoiceSettingsActivity extends Activity {
             dRow.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
             dRow.addView(delDictBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)));
             dictBox.addView(dRow);
-            extrasCard.addView(dictBox);
+            addTileToGroup(extrasCard, dictBox);
+            applyExpressiveGroupCorners(extrasCard);
             root.addView(extrasCard);
         }
 
-        // === SECTION 4B: ЯЗЫК КЛАВИАТУРЫ ПО ПРИЛОЖЕНИЯМ ===
-        if (hasPerAppLang) {
-            root.addView(makeGroupLabel("Язык клавиатуры по приложениям"));
-            LinearLayout appLangCard = makeGroupCard();
-            addMenuRow(
-                    appLangCard,
-                    "Настроить языки приложений",
-                    "Автовыбор раскладки Gboard при открытии выбранного приложения",
-                    () -> {
-                        try {
-                            Intent i = new Intent();
-                            i.setClassName(getPackageName(),
-                                    "dev.electroundead.gboardvoice.applanguage.AppLanguageActivity");
-                            startActivity(i);
-                        } catch (Throwable t) {
-                            Toast.makeText(this, "Не удалось открыть экран языков приложений",
-                                    Toast.LENGTH_SHORT).show();
-                        }
-                    });
-            root.addView(appLangCard);
-        }
-
-        // === SECTION 4C: ОФОРМЛЕНИЕ И ЗВУКИ (iOS) ===
+        // === SECTION 6: ОФОРМЛЕНИЕ И ЗВУКИ (iOS) ===
         if (hasIosEmoji || hasIosSounds) {
             root.addView(makeGroupLabel("Оформление и звуки (iOS)"));
             LinearLayout iosCard = makeGroupCard();
-            boolean addedFirst = false;
             if (hasIosEmoji) {
                 addSwitchRow(
                         iosCard,
+                        VoiceSettingsIcons.ICON_EMOJI,
+                        TONE_WARM,
                         "Эмодзи iOS (Apple Color Emoji)",
                         "Заменяет системные эмодзи на шрифт Apple Color Emoji",
                         VoiceSettings.isIosEmojiEnabled(this),
@@ -531,13 +600,13 @@ public final class VoiceSettingsActivity extends Activity {
                             VoiceSettings.setIosEmojiEnabled(this, c);
                             dev.electroundead.gboardvoice.iosemoji.GboardIosEmojiRuntime.onPreferenceChanged(c);
                         });
-                addedFirst = true;
             }
             if (hasIosSounds) {
-                if (addedFirst) addDivider(iosCard);
                 if (hasSamsungSounds) {
                     addMenuRow(
                             iosCard,
+                            VoiceSettingsIcons.ICON_SOUND,
+                            TONE_WARM,
                             "Звуки клавиш iOS",
                             "Набор iOS добавлен в раздел «Кастомные звуки клавиш» GboardSamsung",
                             () -> Toast.makeText(this,
@@ -546,35 +615,42 @@ public final class VoiceSettingsActivity extends Activity {
                 } else {
                     addSwitchRow(
                             iosCard,
+                            VoiceSettingsIcons.ICON_SOUND,
+                            TONE_WARM,
                             "Звуки клавиш iOS (автономный режим)",
                             "Воспроизводить звуки клавиш iOS без патчей GboardSamsung",
                             VoiceSettings.isIosSoundsEnabled(this),
                             c -> VoiceSettings.setIosSoundsEnabled(this, c));
-                    addDivider(iosCard);
                     iosSoundsVolumeValueView = addMenuRow(
                             iosCard,
+                            VoiceSettingsIcons.ICON_VOLUME,
+                            TONE_SECONDARY,
                             "Громкость звуков iOS",
                             "",
                             this::showIosSoundsVolumeDialog);
-                    addDivider(iosCard);
                     addMenuRow(
                             iosCard,
+                            VoiceSettingsIcons.ICON_PLAY,
+                            TONE_PRIMARY,
                             "Проверить звуки iOS",
                             "Проиграть клавишу, спецклавишу и удаление",
                             () -> dev.electroundead.gboardvoice.iossounds.GboardIosSoundsRuntime.preview(this));
                 }
             }
+            applyExpressiveGroupCorners(iosCard);
             root.addView(iosCard);
         }
 
-        // === SECTION 5: РЕЗЕРВНАЯ КОПИЯ ===
+        // === SECTION 7: РЕЗЕРВНАЯ КОПИЯ ===
         if (hasVoice || hasSpacebar || hasYdic) {
             root.addView(makeGroupLabel("Резервная копия"));
             LinearLayout backupCard = makeGroupCard();
             addMenuRow(
                     backupCard,
+                    VoiceSettingsIcons.ICON_EXPORT,
+                    TONE_PRIMARY,
                     "Экспорт настроек (JSON)",
-                    "Сохранить конфигурацию голоса и ключей в файл",
+                    "Сохранить конфигурацию голоса, языков и ключей в файл",
                     () -> {
                         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -582,9 +658,10 @@ public final class VoiceSettingsActivity extends Activity {
                         i.putExtra(Intent.EXTRA_TITLE, "gboard-voice-backup.json");
                         startActivityForResult(i, REQ_EXPORT_JSON);
                     });
-            addDivider(backupCard);
             addMenuRow(
                     backupCard,
+                    VoiceSettingsIcons.ICON_IMPORT,
+                    TONE_TERTIARY,
                     "Импорт настроек (JSON)",
                     "Восстановить сохранённую конфигурацию",
                     () -> {
@@ -593,49 +670,58 @@ public final class VoiceSettingsActivity extends Activity {
                         i.setType("*/*");
                         startActivityForResult(i, REQ_IMPORT_JSON);
                     });
+            applyExpressiveGroupCorners(backupCard);
             root.addView(backupCard);
         }
 
-        // === SECTION 6: ОБ АВТОРЕ И ПРОЕКТЕ ===
-        root.addView(makeGroupLabel("Об авторе и проекте"));
+        // === SECTION 8: ОБ АВТОРЕ И ПРОЕКТЕ ===
+        root.addView(makeGroupLabel("О проекте и поддержка"));
         root.addView(buildSupportBannerCard());
 
         LinearLayout authorCard = makeGroupCard();
         addMenuRow(
                 authorCard,
+                VoiceSettingsIcons.ICON_CODE,
+                TONE_SECONDARY,
                 "Автор мода GigaAM / Gboard ASR",
                 AUTHOR_NAME + " \u00b7 github.com/ElectroUndead",
                 () -> openExternalUrl(URL_GITHUB_PROFILE));
-        addDivider(authorCard);
         addMenuRow(
                 authorCard,
+                VoiceSettingsIcons.ICON_CODE,
+                TONE_PRIMARY,
                 "Репозиторий Gboard ASR",
                 "github.com/ElectroUndead/Gboard-ASR",
                 () -> openExternalUrl(URL_GITHUB_REPO));
-        addDivider(authorCard);
         addMenuRow(
                 authorCard,
+                VoiceSettingsIcons.ICON_COPY,
+                TONE_TERTIARY,
                 "Источник патчей Morphe",
                 "Нажмите, чтобы скопировать patches-bundle.json",
                 () -> copyToClipboard("Morphe source", URL_MORPHE_SOURCE, "Ссылка для Morphe скопирована"));
-        addDivider(authorCard);
         addMenuRow(
                 authorCard,
+                VoiceSettingsIcons.ICON_DOWNLOAD,
+                TONE_PRIMARY,
                 "Актуальные APK (Яндекс.Диск)",
                 "yadi.sk/d/F2cf7L8TA9C_Pg",
                 () -> openExternalUrl(URL_YANDEX_DISK));
-        addDivider(authorCard);
         addMenuRow(
                 authorCard,
+                VoiceSettingsIcons.ICON_HEART,
+                TONE_WARM,
                 "Boosty",
                 "boosty.to/electroundead",
                 () -> openExternalUrl(URL_BOOSTY));
-        addDivider(authorCard);
         addMenuRow(
                 authorCard,
+                VoiceSettingsIcons.ICON_LINK,
+                TONE_SECONDARY,
                 "Профиль на 4PDA",
                 AUTHOR_NAME + " \u00b7 + в репутацию",
                 () -> openExternalUrl(URL_4PDA_PROFILE));
+        applyExpressiveGroupCorners(authorCard);
         root.addView(authorCard);
 
         setContentView(outer);
@@ -683,6 +769,7 @@ public final class VoiceSettingsActivity extends Activity {
         if (modelBoxDividerView != null) modelBoxDividerView.setVisibility(vis);
         if (sharedFolderRowView != null) sharedFolderRowView.setVisibility(vis);
         if (sharedFolderDividerView != null) sharedFolderDividerView.setVisibility(vis);
+        applyExpressiveGroupCorners(engineGroupView);
     }
 
     private void showIosSoundsVolumeDialog() {
@@ -796,6 +883,7 @@ public final class VoiceSettingsActivity extends Activity {
             multiLangValueView.setText(
                     VoiceModelManager.getMultilingualLanguageLabel(VoiceSettings.getGigaAmMultiLanguage(this)));
         }
+        applyExpressiveGroupCorners(engineGroupView);
     }
 
     private void showTinyAsrPackDialog() {
@@ -1111,30 +1199,35 @@ public final class VoiceSettingsActivity extends Activity {
         if (tinyLangDividerView != null) tinyLangDividerView.setVisibility(vis);
         if (tinyLangValueView != null && show) {
             String configured = VoiceSettings.getTinyAsrLanguage(this);
+            String mismatchHint = TinyAsrModelManager.buildLayoutMismatchHint(this);
             if (VoiceSettings.TINYASR_LANG_AUTO_VOICE.equalsIgnoreCase(configured)) {
-                if (TinyAsrModelManager.isLidReady(this)) {
-                    String summary = TinyAsrModelManager.formatReadyLanguagesSummary(this);
-                    tinyLangValueView.setText("Авто (по голосу · " + summary + ")");
+                String base = TinyAsrModelManager.isLidReady(this)
+                        ? "Авто (по голосу · " + TinyAsrModelManager.formatReadyLanguagesSummary(this) + ")"
+                        : "Авто (по голосу · без TinyLID)";
+                tinyLangValueView.setText(mismatchHint != null ? (base + "\n" + mismatchHint) : base);
+            } else if (VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(configured)) {
+                String curLayout = TinyAsrModelManager.formatCurrentLayoutShort(this);
+                if (mismatchHint != null) {
+                    tinyLangValueView.setText("Авто (по раскладке)\n" + mismatchHint);
+                } else if (!curLayout.isEmpty()) {
+                    tinyLangValueView.setText("Авто (по раскладке · сейчас " + curLayout + ")");
                 } else {
-                    tinyLangValueView.setText("Авто (по голосу · без TinyLID)");
+                    tinyLangValueView.setText("Авто (по раскладке)");
                 }
-                return;
-            }
-            if (VoiceSettings.TINYASR_LANG_AUTO_LAYOUT.equalsIgnoreCase(configured)) {
-                tinyLangValueView.setText("Авто (по раскладке)");
-                return;
-            }
-            String current = TinyAsrModelManager.resolveEffectiveLanguage(this);
-            String[][] opts = TinyAsrModelManager.collectReadyLanguageOptions(this);
-            String label = current;
-            for (String[] opt : opts) {
-                if (opt[0].equalsIgnoreCase(current)) {
-                    label = opt[1];
-                    break;
+            } else {
+                String current = TinyAsrModelManager.resolveEffectiveLanguage(this);
+                String[][] opts = TinyAsrModelManager.collectReadyLanguageOptions(this);
+                String label = current;
+                for (String[] opt : opts) {
+                    if (opt[0].equalsIgnoreCase(current)) {
+                        label = opt[1];
+                        break;
+                    }
                 }
+                tinyLangValueView.setText(label);
             }
-            tinyLangValueView.setText(label);
         }
+        applyExpressiveGroupCorners(engineGroupView);
     }
 
     private void showCloudKeysDialog() {
@@ -1175,15 +1268,26 @@ public final class VoiceSettingsActivity extends Activity {
     }
 
     private void refreshProviderLabel() {
-        if (providerValueView == null) return;
         String current = VoiceSettings.getProvider(this);
-        for (String[] p : PROVIDERS) {
-            if (p[0].equals(current)) {
-                providerValueView.setText(p[1]);
-                return;
+        if (providerValueView != null) {
+            boolean matched = false;
+            for (String[] p : PROVIDERS) {
+                if (p[0].equals(current)) {
+                    providerValueView.setText(p[1]);
+                    matched = true;
+                    break;
+                }
             }
+            if (!matched) providerValueView.setText(current);
         }
-        providerValueView.setText(current);
+        if (topEngineBadgeView != null) {
+            if (VoiceSettings.PROVIDER_TINYASR.equals(current)) topEngineBadgeView.setText("TinyASR");
+            else if (VoiceSettings.PROVIDER_GIGAAM_DEV.equals(current)) topEngineBadgeView.setText("GigaAM");
+            else if (VoiceSettings.PROVIDER_ELEVENLABS.equals(current)) topEngineBadgeView.setText("ElevenLabs");
+            else if (VoiceSettings.PROVIDER_DEEPGRAM.equals(current)) topEngineBadgeView.setText("Deepgram");
+            else if (VoiceSettings.PROVIDER_GROQ.equals(current)) topEngineBadgeView.setText("Groq");
+            else topEngineBadgeView.setText("Gboard");
+        }
     }
 
     private void refreshVariantLabel() {
@@ -1344,8 +1448,49 @@ public final class VoiceSettingsActivity extends Activity {
     }
 
     private void refreshPanelPresetLabel() {
-        if (panelPresetValueView == null) return;
-        panelPresetValueView.setText(VoiceSettings.getPanelConfig(this).describeSummary());
+        VoicePanelConfig cfg = VoiceSettings.getPanelConfig(this);
+        if (panelPresetValueView != null) {
+            panelPresetValueView.setText(cfg.describeSummary());
+        }
+        if (panelButtonStyleValueView != null) {
+            String style = cfg != null ? cfg.buttonLabelStyle : VoicePanelConfig.BUTTON_STYLE_AUTO;
+            if (VoicePanelConfig.BUTTON_STYLE_ICONS.equals(style)) {
+                panelButtonStyleValueView.setText("Только иконки • максимум места на клавиатуре");
+            } else if (VoicePanelConfig.BUTTON_STYLE_TEXT.equals(style)) {
+                panelButtonStyleValueView.setText("Всегда текст");
+            } else {
+                panelButtonStyleValueView.setText("Авто (иконки в компактном и одноручном режиме)");
+            }
+        }
+    }
+
+    private void showPanelButtonStyleDialog() {
+        VoicePanelConfig cfg = VoiceSettings.getPanelConfig(this);
+        String cur = cfg != null ? cfg.buttonLabelStyle : VoicePanelConfig.BUTTON_STYLE_AUTO;
+        String[] labels = {
+                "Авто (иконки в узком/одноручном режиме)",
+                "Всегда текст",
+                "Только иконки (компактно)"
+        };
+        int checked = 0;
+        for (int i = 0; i < VoicePanelConfig.BUTTON_STYLE_IDS.length; i++) {
+            if (VoicePanelConfig.BUTTON_STYLE_IDS[i].equals(cur)) {
+                checked = i;
+                break;
+            }
+        }
+        showMorpheChoiceDialog(
+                "Вид кнопок панели",
+                "Режим «Только иконки» уменьшает высоту и ширину кнопок — идеально для одной руки",
+                labels,
+                checked,
+                which -> {
+                    VoicePanelConfig updated = VoiceSettings.getPanelConfig(this);
+                    updated.buttonLabelStyle = VoicePanelConfig.BUTTON_STYLE_IDS[which];
+                    updated.markCustom();
+                    VoiceSettings.setPanelConfig(this, updated);
+                    refreshPanelPresetLabel();
+                });
     }
 
     private void refreshHistorySummary() {
@@ -1589,23 +1734,35 @@ public final class VoiceSettingsActivity extends Activity {
         wrap.setOrientation(LinearLayout.VERTICAL);
 
         wrap.addView(makeGroupLabel("Быстрый старт"));
-        LinearLayout card = makeGroupCard();
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(16), dp(14), dp(16), dp(14));
+        body.setPadding(dp(16), dp(14), dp(16), dp(16));
+        GradientDrawable heroBg = new GradientDrawable();
+        heroBg.setColor(colorPrimaryContainer);
+        heroBg.setCornerRadius(dp(24));
+        body.setBackground(heroBg);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, 0, 0, dp(10));
+        View boltIcon = VoiceSettingsIcons.createIcon(this, VoiceSettingsIcons.ICON_BOLT, colorOnPrimaryContainer);
+        LinearLayout.LayoutParams boltLp = new LinearLayout.LayoutParams(dp(20), dp(20));
+        boltLp.rightMargin = dp(8);
+        header.addView(boltIcon, boltLp);
 
         TextView desc = new TextView(this);
-        desc.setText("Выберите готовый вариант в одно нажатие — нужные файлы скачаются автоматически:");
-        desc.setTextColor(colorTextSecondary);
-        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        desc.setPadding(0, 0, 0, dp(10));
-        body.addView(desc);
+        desc.setText("Настройка в одно нажатие — нужные модели скачаются автоматически");
+        desc.setTextColor(colorOnPrimaryContainer);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        header.addView(desc, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        body.addView(header);
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
 
         if (VoiceFeatures.hasTinyAsrEngine(this)) {
-            Button tinyQuick = makePillButton("Лёгкий · ~42 МБ\nTinyASR (RU/EN/UK)", true);
+            Button tinyQuick = makeStyledPill("Лёгкий · ~42 МБ\nTinyASR (RU/EN/UK)", colorCard, colorTextPrimary);
             tinyQuick.setAllCaps(false);
             tinyQuick.setSingleLine(false);
             tinyQuick.setMaxLines(2);
@@ -1626,13 +1783,13 @@ public final class VoiceSettingsActivity extends Activity {
                 refreshModelStatus();
                 onDownloadClicked();
             });
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(52), 1f);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(54), 1f);
             if (VoiceFeatures.hasGigaAmEngine(this)) tlp.rightMargin = dp(8);
             btnRow.addView(tinyQuick, tlp);
         }
 
         if (VoiceFeatures.hasGigaAmEngine(this)) {
-            Button gigaQuick = makePillButton("Точный RU · ~255 МБ\nGigaAM (офлайн)", !VoiceFeatures.hasTinyAsrEngine(this));
+            Button gigaQuick = makeStyledPill("Точный RU · ~255 МБ\nGigaAM (офлайн)", colorCard, colorTextPrimary);
             gigaQuick.setAllCaps(false);
             gigaQuick.setSingleLine(false);
             gigaQuick.setMaxLines(2);
@@ -1652,13 +1809,12 @@ public final class VoiceSettingsActivity extends Activity {
                 refreshModelStatus();
                 onDownloadClicked();
             });
-            btnRow.addView(gigaQuick, new LinearLayout.LayoutParams(0, dp(52), 1f));
+            btnRow.addView(gigaQuick, new LinearLayout.LayoutParams(0, dp(54), 1f));
         }
 
         body.addView(btnRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        card.addView(body);
-        wrap.addView(card);
+        wrap.addView(body);
         return wrap;
     }
 
@@ -1859,7 +2015,7 @@ public final class VoiceSettingsActivity extends Activity {
         }
     }
 
-    // === Samsung Patches / One UI styled UI builders ===
+    // === Material 3 Expressive UI builders ===
 
     private TextView makeGroupLabel(String text) {
         TextView tv = new TextView(this);
@@ -1867,40 +2023,104 @@ public final class VoiceSettingsActivity extends Activity {
         tv.setTextColor(colorAccent);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(dp(12), dp(16), dp(12), dp(6));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            tv.setLetterSpacing(0.02f);
+        }
+        tv.setPadding(dp(12), dp(20), dp(12), dp(8));
         return tv;
     }
 
     private LinearLayout makeGroupCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(colorCard);
-        bg.setCornerRadius(dp(24));
-        bg.setStroke(dp(1), colorDivider);
-        card.setBackground(bg);
-        card.setClipToOutline(true);
         return card;
     }
 
-    private void addDivider(LinearLayout card) {
-        View div = new View(this);
-        div.setBackgroundColor(colorDivider);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1);
-        lp.leftMargin = dp(16);
-        lp.rightMargin = dp(16);
-        card.addView(div, lp);
+    private void addTileToGroup(LinearLayout group, View tile) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(2);
+        group.addView(tile, lp);
     }
 
-    private TextView addMenuRow(LinearLayout card, String title, String subtitle, Runnable onClick) {
+    private void applyExpressiveGroupCorners(LinearLayout group) {
+        if (group == null) return;
+        List<View> visible = new ArrayList<>();
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child.getVisibility() == View.VISIBLE) {
+                visible.add(child);
+            }
+        }
+        int n = visible.size();
+        float outerR = dp(22);
+        float innerR = dp(5);
+        for (int i = 0; i < n; i++) {
+            View v = visible.get(i);
+            float topR = (i == 0) ? outerR : innerR;
+            float botR = (i == n - 1) ? outerR : innerR;
+            float[] radii = {topR, topR, topR, topR, botR, botR, botR, botR};
+            v.setBackground(makeRippleRoundedBg(colorCard, radii));
+            if (v.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
+                lp.bottomMargin = (i == n - 1) ? 0 : dp(2);
+                v.setLayoutParams(lp);
+            }
+        }
+    }
+
+    private android.graphics.drawable.Drawable makeRippleRoundedBg(int fillColor, float[] radii) {
+        GradientDrawable content = new GradientDrawable();
+        content.setColor(fillColor);
+        content.setCornerRadii(radii);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            GradientDrawable mask = new GradientDrawable();
+            mask.setColor(Color.WHITE);
+            mask.setCornerRadii(radii);
+            return new RippleDrawable(ColorStateList.valueOf(colorRipple), content, mask);
+        }
+        return content;
+    }
+
+    private View makeLeadingIconBadge(int iconId, int tone) {
+        int bgCol;
+        int fgCol;
+        if (tone == TONE_TERTIARY) {
+            bgCol = colorTertiaryContainer;
+            fgCol = colorOnTertiaryContainer;
+        } else if (tone == TONE_WARM) {
+            bgCol = colorWarmContainer;
+            fgCol = colorOnWarmContainer;
+        } else if (tone == TONE_SECONDARY) {
+            bgCol = colorSecondaryContainer;
+            fgCol = colorOnSecondaryContainer;
+        } else {
+            bgCol = colorPrimaryContainer;
+            fgCol = colorOnPrimaryContainer;
+        }
+        FrameLayout badge = new FrameLayout(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgCol);
+        bg.setCornerRadius(dp(13));
+        badge.setBackground(bg);
+        View icon = VoiceSettingsIcons.createIcon(this, iconId, fgCol);
+        badge.addView(icon, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        lp.rightMargin = dp(14);
+        badge.setLayoutParams(lp);
+        return badge;
+    }
+
+    private TextView addMenuRow(LinearLayout card, int iconId, int tone, String title, String subtitle, Runnable onClick) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(16), dp(14), dp(16), dp(14));
-        row.setBackground(makeRippleBg(Color.TRANSPARENT, 0));
+        row.setPadding(dp(14), dp(13), dp(14), dp(13));
         row.setClickable(true);
         row.setFocusable(true);
         row.setOnClickListener(v -> onClick.run());
+
+        row.addView(makeLeadingIconBadge(iconId, tone));
 
         LinearLayout textCol = new LinearLayout(this);
         textCol.setOrientation(LinearLayout.VERTICAL);
@@ -1909,25 +2129,24 @@ public final class VoiceSettingsActivity extends Activity {
         t.setText(title);
         t.setTextColor(colorTextPrimary);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         textCol.addView(t);
 
         TextView sub = new TextView(this);
         sub.setText(subtitle);
         sub.setTextColor(colorTextSecondary);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         sub.setPadding(0, dp(2), 0, 0);
         textCol.addView(sub);
 
         row.addView(textCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView chevron = new TextView(this);
-        chevron.setText("\u203A");
-        chevron.setTextColor(colorTextSecondary);
-        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        chevron.setPadding(dp(10), 0, 0, 0);
-        row.addView(chevron);
+        View chevron = VoiceSettingsIcons.createIcon(this, VoiceSettingsIcons.ICON_CHEVRON, colorTextSecondary);
+        LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        chevLp.leftMargin = dp(8);
+        row.addView(chevron, chevLp);
 
-        card.addView(row);
+        addTileToGroup(card, row);
         return sub;
     }
 
@@ -1935,12 +2154,13 @@ public final class VoiceSettingsActivity extends Activity {
         void onChanged(boolean checked);
     }
 
-    private void addSwitchRow(LinearLayout card, String title, String subtitle, boolean checked, BoolCallback cb) {
+    private void addSwitchRow(LinearLayout card, int iconId, int tone, String title, String subtitle, boolean checked, BoolCallback cb) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(16), dp(13), dp(16), dp(13));
-        row.setBackground(makeRippleBg(Color.TRANSPARENT, 0));
+        row.setPadding(dp(14), dp(13), dp(14), dp(13));
+
+        row.addView(makeLeadingIconBadge(iconId, tone));
 
         LinearLayout textCol = new LinearLayout(this);
         textCol.setOrientation(LinearLayout.VERTICAL);
@@ -1948,13 +2168,14 @@ public final class VoiceSettingsActivity extends Activity {
         t.setText(title);
         t.setTextColor(colorTextPrimary);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         textCol.addView(t);
 
         if (subtitle != null && !subtitle.isEmpty()) {
             TextView sub = new TextView(this);
             sub.setText(subtitle);
             sub.setTextColor(colorTextSecondary);
-            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             sub.setPadding(0, dp(2), 0, 0);
             textCol.addView(sub);
         }
@@ -1969,34 +2190,45 @@ public final class VoiceSettingsActivity extends Activity {
         row.addView(textCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        swLp.leftMargin = dp(12);
+        swLp.leftMargin = dp(10);
         row.addView(sw, swLp);
 
-        card.addView(row);
+        addTileToGroup(card, row);
     }
 
     private void styleSwitch(Switch sw) {
         GradientDrawable trackOn = new GradientDrawable();
         trackOn.setShape(GradientDrawable.RECTANGLE);
-        trackOn.setCornerRadius(dp(14));
+        trackOn.setCornerRadius(dp(16));
         trackOn.setColor(colorAccent);
-        trackOn.setSize(dp(46), dp(26));
+        trackOn.setSize(dp(50), dp(30));
 
         GradientDrawable trackOff = new GradientDrawable();
         trackOff.setShape(GradientDrawable.RECTANGLE);
-        trackOff.setCornerRadius(dp(14));
-        trackOff.setColor(isDark ? Color.parseColor("#3B404C") : Color.parseColor("#CBD2DC"));
-        trackOff.setSize(dp(46), dp(26));
+        trackOff.setCornerRadius(dp(16));
+        trackOff.setColor(isDark ? 0xFF2B303B : 0xFFE1E6EF);
+        trackOff.setStroke(dp(2), isDark ? 0xFF636D80 : 0xFF8C96A8);
+        trackOff.setSize(dp(50), dp(30));
 
         StateListDrawable track = new StateListDrawable();
         track.addState(new int[]{android.R.attr.state_checked}, trackOn);
         track.addState(new int[]{}, trackOff);
 
-        GradientDrawable thumb = new GradientDrawable();
-        thumb.setShape(GradientDrawable.OVAL);
-        thumb.setColor(Color.WHITE);
-        thumb.setSize(dp(22), dp(22));
-        thumb.setStroke(dp(2), Color.TRANSPARENT);
+        GradientDrawable thumbOn = new GradientDrawable();
+        thumbOn.setShape(GradientDrawable.OVAL);
+        thumbOn.setColor(isDark ? 0xFF0A2E6F : Color.WHITE);
+        thumbOn.setSize(dp(24), dp(24));
+        thumbOn.setStroke(dp(3), Color.TRANSPARENT);
+
+        GradientDrawable thumbOff = new GradientDrawable();
+        thumbOff.setShape(GradientDrawable.OVAL);
+        thumbOff.setColor(isDark ? 0xFF9BA5B8 : 0xFF687387);
+        thumbOff.setSize(dp(20), dp(20));
+        thumbOff.setStroke(dp(5), Color.TRANSPARENT);
+
+        StateListDrawable thumb = new StateListDrawable();
+        thumb.addState(new int[]{android.R.attr.state_checked}, thumbOn);
+        thumb.addState(new int[]{}, thumbOff);
 
         sw.setTrackDrawable(track);
         sw.setThumbDrawable(thumb);
@@ -2005,8 +2237,8 @@ public final class VoiceSettingsActivity extends Activity {
 
     private Button makePillButton(String text, boolean primary) {
         return makeStyledPill(text,
-                primary ? colorBtnPrimaryBg : colorBtnSecondary,
-                primary ? colorAccent : colorTextPrimary);
+                primary ? colorPrimaryContainer : colorBtnSecondary,
+                primary ? colorOnPrimaryContainer : colorTextPrimary);
     }
 
     private Button makeStyledPill(String text, int bgColor, int textColor) {
@@ -2243,12 +2475,7 @@ public final class VoiceSettingsActivity extends Activity {
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(colorCard);
-        bg.setCornerRadius(dp(24));
-        bg.setStroke(dp(1), colorDivider);
-        card.setBackground(bg);
-        card.setClipToOutline(true);
+        card.setBackground(makeRippleBg(colorWarmContainer, dp(22)));
         card.setClickable(true);
         card.setFocusable(true);
         card.setOnClickListener(v -> showAuthorSupportDialog());
@@ -2258,16 +2485,15 @@ public final class VoiceSettingsActivity extends Activity {
         cardLp.bottomMargin = dp(10);
         card.setLayoutParams(cardLp);
 
-        TextView heartBadge = new TextView(this);
-        heartBadge.setText("\u2665");
-        heartBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        heartBadge.setTextColor(isDark ? 0xFFF8BBD0 : 0xFFD81B60);
-        heartBadge.setGravity(Gravity.CENTER);
+        FrameLayout heartBadge = new FrameLayout(this);
         GradientDrawable heartBg = new GradientDrawable();
-        heartBg.setColor(isDark ? 0xFF471F31 : 0xFFFCE4EC);
-        heartBg.setCornerRadius(dp(22));
+        heartBg.setColor(colorCard);
+        heartBg.setCornerRadius(dp(14));
         heartBadge.setBackground(heartBg);
-        LinearLayout.LayoutParams heartLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        heartBadge.addView(
+                VoiceSettingsIcons.createIcon(this, VoiceSettingsIcons.ICON_HEART, colorOnWarmContainer),
+                new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        LinearLayout.LayoutParams heartLp = new LinearLayout.LayoutParams(dp(42), dp(42));
         heartLp.rightMargin = dp(14);
         card.addView(heartBadge, heartLp);
 
@@ -2278,25 +2504,24 @@ public final class VoiceSettingsActivity extends Activity {
         title.setText("Поддержать автора");
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(colorTextPrimary);
+        title.setTextColor(colorOnWarmContainer);
         textCol.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Boosty, 4PDA и реквизиты USDT \u2615\u2764\uFE0F");
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        sub.setTextColor(colorTextSecondary);
+        sub.setText("Boosty, 4PDA и реквизиты USDT");
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        sub.setTextColor(colorOnWarmContainer);
+        sub.setAlpha(0.82f);
         sub.setPadding(0, dp(2), 0, 0);
         textCol.addView(sub);
 
         card.addView(textCol, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView chevron = new TextView(this);
-        chevron.setText("\u203A");
-        chevron.setTextColor(colorTextSecondary);
-        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        chevron.setPadding(dp(10), 0, 0, 0);
-        card.addView(chevron);
+        View chevron = VoiceSettingsIcons.createIcon(this, VoiceSettingsIcons.ICON_CHEVRON, colorOnWarmContainer);
+        LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        chevLp.leftMargin = dp(8);
+        card.addView(chevron, chevLp);
 
         return card;
     }

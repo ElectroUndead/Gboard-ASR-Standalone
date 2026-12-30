@@ -3,6 +3,10 @@ package dev.electroundead.gboardvoice;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
 import static org.junit.Assert.*;
 
 public class VoiceSettingsBackupTest {
@@ -34,5 +38,22 @@ public class VoiceSettingsBackupTest {
         broken.put(VoiceSettings.KEY_PANEL_CONFIG, "{broken");
         VoicePanelConfig restored = VoiceSettingsBackup.readPanelConfig(broken);
         assertEquals(VoicePanelConfig.defaultConfig(), restored);
+    }
+
+    @Test
+    public void tinyAsrEnabledLangsRoundTripsThroughBackupJson() throws Exception {
+        JSONObject root = new JSONObject();
+        VoiceSettingsBackup.writeTinyAsrEnabledLangs(root, Arrays.asList("ru", "ky", "uz-Latn"));
+
+        assertTrue(root.has(VoiceSettings.KEY_TINYASR_ENABLED_LANGS));
+        List<String> restored = VoiceSettingsBackup.readTinyAsrEnabledLangs(root);
+        assertEquals(Arrays.asList("ru", "ky", "uz-Latn"), restored);
+
+        JSONObject legacy = new JSONObject("{\"schema\":1,\"provider\":\"tinyasr\"}");
+        assertNull(VoiceSettingsBackup.readTinyAsrEnabledLangs(legacy));
+
+        JSONObject empty = new JSONObject();
+        VoiceSettingsBackup.writeTinyAsrEnabledLangs(empty, Collections.emptyList());
+        assertEquals(Collections.emptyList(), VoiceSettingsBackup.readTinyAsrEnabledLangs(empty));
     }
 }

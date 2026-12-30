@@ -22,10 +22,13 @@ public final class TinyAsrNative {
     private static volatile boolean sLibLoaded = false;
     private static volatile Throwable sLibError = null;
 
-    private static final class LoadedModel {
+    static final class LoadedModel {
         final long handle;
         final String key;
         final String[] languages;
+        int activeSessions;
+        boolean pendingClose;
+        boolean closed;
 
         LoadedModel(long handle, String key, String[] languages) {
             this.handle = handle;
@@ -34,9 +37,118 @@ public final class TinyAsrNative {
         }
     }
 
-    private static final Object LOCK = new Object();
-    private static final LinkedHashMap<String, LoadedModel> MODEL_CACHE =
-            new LinkedHashMap<>(4, 0.75f, true);
+    interface ModelOpener {
+        LoadedModel open(String key);
+    }
+
+    interface ModelCloser {
+        void close(long handle);
+    }
+
+    static final class ModelCache {
+        private final int maxSize;
+        private final ModelCloser closer;
+        private final LinkedHashMap<String, LoadedModel> entries =
+                new LinkedHashMap<>(4, 0.75f, true);
+
+        ModelCache(int maxSize, ModelCloser closer) {
+            this.maxSize = Math.max(1, maxSize);
+            this.closer = closer;
+        }
+
+        boolean containsKey(String key) {
+            return entries.containsKey(key);
+        }
+
+        int size() {
+            return entries.size();
+        }
+
+        LoadedModel getOrLoad(String key, ModelOpener opener) {
+            LoadedModel cached = entries.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            evictIfNeeded();
+            LoadedModel created = opener.open(key);
+            entries.put(key, created);
+            return created;
+        }
+
+        void retainSession(LoadedModel model) {
+            if (model != null) {
+                model.activeSessions++;
+            }
+        }
+
+        void releaseSession(LoadedModel model) {
+            if (model == null) return;
+            if (model.activeSessions > 0) {
+                model.activeSessions--;
+            }
+            if (model.activeSessions == 0 && model.pendingClose && !model.closed) {
+                closeModelNow(model);
+            }
+        }
+
+        void unloadAll() {
+            for (LoadedModel m : entries.values()) {
+                if (m == null || m.closed) continue;
+                if (m.activeSessions > 0) {
+                    m.pendingClose = true;
+                } else {
+                    closeModelNow(m);
+                }
+            }
+            entries.clear();
+        }
+
+        private void evictIfNeeded() {
+            while (entries.size() >= maxSize) {
+                String victimKey = null;
+                LoadedModel victim = null;
+                // Prefer evicting the eldest idle model so active LiveSessions stay warm.
+                for (Map.Entry<String, LoadedModel> e : entries.entrySet()) {
+                    LoadedModel candidate = e.getValue();
+                    if (candidate != null && candidate.activeSessions == 0) {
+                        victimKey = e.getKey();
+                        victim = candidate;
+                        break;
+                    }
+                }
+                if (victimKey == null) {
+                    Iterator<Map.Entry<String, LoadedModel>> it = entries.entrySet().iterator();
+                    if (!it.hasNext()) break;
+                    Map.Entry<String, LoadedModel> eldest = it.next();
+                    victimKey = eldest.getKey();
+                    victim = eldest.getValue();
+                }
+                entries.remove(victimKey);
+                if (victim != null && !victim.closed) {
+                    if (victim.activeSessions > 0) {
+                        victim.pendingClose = true;
+                    } else {
+                        closeModelNow(victim);
+                    }
+                }
+            }
+        }
+
+        private void closeModelNow(LoadedModel model) {
+            model.closed = true;
+            model.pendingClose = false;
+            if (model.handle != 0L && closer != null) {
+                closer.close(model.handle);
+            }
+        }
+    }
+
+    private static final Object ASR_LOCK = new Object();
+    private static final Object LID_LOCK = new Object();
+    private static final ModelCache MODEL_CACHE = new ModelCache(MAX_CACHED_MODELS, handle -> {
+        nativeClose(handle);
+        Log.i(TAG, "Closed TinyASR native model handle");
+    });
     private static long sLidHandle = 0L;
     private static String sLoadedLidPath = null;
     private static String sLoadedLidVadPath = null;
@@ -66,7 +178,7 @@ public final class TinyAsrNative {
             return false;
         }
         String key = buildCacheKey(asrFile, vadFile, clampThreads(threads));
-        synchronized (LOCK) {
+        synchronized (ASR_LOCK) {
             return MODEL_CACHE.containsKey(key);
         }
     }
@@ -75,7 +187,7 @@ public final class TinyAsrNative {
         if (asrFile == null || !asrFile.isFile() || vadFile == null || !vadFile.isFile()) return;
         if (!ensureLibraryLoaded()) return;
         int effectiveThreads = clampThreads(threads);
-        synchronized (LOCK) {
+        synchronized (ASR_LOCK) {
             ensureHandleLocked(asrFile, vadFile, effectiveThreads);
         }
     }
@@ -90,7 +202,7 @@ public final class TinyAsrNative {
         if (pcm == null || pcm.length == 0) return "";
         int effectiveThreads = clampThreads(threads);
 
-        synchronized (LOCK) {
+        synchronized (ASR_LOCK) {
             LoadedModel model = ensureHandleLocked(asrFile, vadFile, effectiveThreads);
             String effectiveLang = resolveLanguageLocked(model.languages, lang);
             String chunksJson = nativeTranscribeFile(model.handle, pcm, effectiveLang, DEFAULT_BEAM);
@@ -106,31 +218,32 @@ public final class TinyAsrNative {
             throw new IllegalStateException("Файлы модели TinyASR не найдены");
         }
         int effectiveThreads = clampThreads(threads);
-        synchronized (LOCK) {
+        synchronized (ASR_LOCK) {
             LoadedModel model = ensureHandleLocked(asrFile, vadFile, effectiveThreads);
             String effectiveLang = resolveLanguageLocked(model.languages, lang);
             long sessionHandle = nativeSessionOpen(model.handle, effectiveLang, DEFAULT_BEAM, false);
             if (sessionHandle == 0L) {
                 throw new IllegalStateException("Не удалось запустить стриминг TinyASR");
             }
-            return new LiveSession(sessionHandle, model.handle);
+            MODEL_CACHE.retainSession(model);
+            return new LiveSession(sessionHandle, model);
         }
     }
 
     public static final class LiveSession {
         private long sessionHandle;
-        private final long modelHandle;
+        private final LoadedModel model;
         private final TinyAsrTranscriptAccumulator accumulator = new TinyAsrTranscriptAccumulator();
 
-        LiveSession(long sessionHandle, long modelHandle) {
+        LiveSession(long sessionHandle, LoadedModel model) {
             this.sessionHandle = sessionHandle;
-            this.modelHandle = modelHandle;
+            this.model = model;
         }
 
         public String push(float[] pcm, int offset, int length) {
             if (pcm == null || length <= 0) return accumulator.getCurrentText();
-            synchronized (LOCK) {
-                if (sessionHandle == 0L || !isHandleAliveLocked(modelHandle)) {
+            synchronized (ASR_LOCK) {
+                if (sessionHandle == 0L || model == null || model.closed) {
                     return accumulator.getCurrentText();
                 }
                 String events = nativeSessionPush(sessionHandle, pcm, offset, length);
@@ -139,12 +252,12 @@ public final class TinyAsrNative {
         }
 
         public String finish() {
-            synchronized (LOCK) {
+            synchronized (ASR_LOCK) {
                 if (sessionHandle == 0L) {
                     return accumulator.getCurrentText();
                 }
                 try {
-                    if (isHandleAliveLocked(modelHandle)) {
+                    if (model != null && !model.closed) {
                         String events = nativeSessionFinish(sessionHandle);
                         return accumulator.applyEventsJson(events);
                     }
@@ -152,15 +265,17 @@ public final class TinyAsrNative {
                 } finally {
                     nativeSessionClose(sessionHandle);
                     sessionHandle = 0L;
+                    MODEL_CACHE.releaseSession(model);
                 }
             }
         }
 
         public void close() {
-            synchronized (LOCK) {
+            synchronized (ASR_LOCK) {
                 if (sessionHandle != 0L) {
                     nativeSessionClose(sessionHandle);
                     sessionHandle = 0L;
+                    MODEL_CACHE.releaseSession(model);
                 }
             }
         }
@@ -217,7 +332,7 @@ public final class TinyAsrNative {
                 csv.append(c.trim());
             }
         }
-        synchronized (LOCK) {
+        synchronized (LID_LOCK) {
             try {
                 if (sLidHandle == 0L
                         || !lidPath.equals(sLoadedLidPath)
@@ -249,13 +364,10 @@ public final class TinyAsrNative {
     }
 
     public static void unload() {
-        synchronized (LOCK) {
-            for (LoadedModel m : MODEL_CACHE.values()) {
-                if (m != null && m.handle != 0L) {
-                    nativeClose(m.handle);
-                }
-            }
-            MODEL_CACHE.clear();
+        synchronized (ASR_LOCK) {
+            MODEL_CACHE.unloadAll();
+        }
+        synchronized (LID_LOCK) {
             if (sLidHandle != 0L) {
                 nativeLidFree(sLidHandle);
                 sLidHandle = 0L;
@@ -273,42 +385,20 @@ public final class TinyAsrNative {
         return asrFile.getAbsolutePath() + "\0" + vadFile.getAbsolutePath() + "\0" + effectiveThreads;
     }
 
-    private static boolean isHandleAliveLocked(long modelHandle) {
-        if (modelHandle == 0L) return false;
-        for (LoadedModel m : MODEL_CACHE.values()) {
-            if (m != null && m.handle == modelHandle) return true;
-        }
-        return false;
-    }
-
     private static LoadedModel ensureHandleLocked(File asrFile, File vadFile, int effectiveThreads) {
         String key = buildCacheKey(asrFile, vadFile, effectiveThreads);
-        LoadedModel cached = MODEL_CACHE.get(key);
-        if (cached != null) {
-            return cached;
-        }
-        while (MODEL_CACHE.size() >= MAX_CACHED_MODELS) {
-            Iterator<Map.Entry<String, LoadedModel>> it = MODEL_CACHE.entrySet().iterator();
-            if (!it.hasNext()) break;
-            Map.Entry<String, LoadedModel> eldest = it.next();
-            it.remove();
-            LoadedModel evicted = eldest.getValue();
-            if (evicted != null && evicted.handle != 0L) {
-                nativeClose(evicted.handle);
-                Log.i(TAG, "Evicted TinyASR cached model to respect LRU cap (" + MAX_CACHED_MODELS + ")");
+        return MODEL_CACHE.getOrLoad(key, k -> {
+            long t0 = System.currentTimeMillis();
+            long h = nativeOpen(asrFile.getAbsolutePath(), vadFile.getAbsolutePath(), effectiveThreads);
+            if (h == 0L) {
+                throw new IllegalStateException("Не удалось загрузить модель TinyASR: " + asrFile.getName());
             }
-        }
-        long t0 = System.currentTimeMillis();
-        long h = nativeOpen(asrFile.getAbsolutePath(), vadFile.getAbsolutePath(), effectiveThreads);
-        if (h == 0L) {
-            throw new IllegalStateException("Не удалось загрузить модель TinyASR: " + asrFile.getName());
-        }
-        String[] langs = nativeGetLanguages(h);
-        LoadedModel created = new LoadedModel(h, key, langs);
-        MODEL_CACHE.put(key, created);
-        Log.i(TAG, "Loaded TinyASR " + asrFile.getName() + " in " + (System.currentTimeMillis() - t0)
-                + "ms (cached=" + MODEL_CACHE.size() + ")");
-        return created;
+            String[] langs = nativeGetLanguages(h);
+            LoadedModel created = new LoadedModel(h, k, langs);
+            Log.i(TAG, "Loaded TinyASR " + asrFile.getName() + " in " + (System.currentTimeMillis() - t0)
+                    + "ms (cached=" + (MODEL_CACHE.size() + 1) + ")");
+            return created;
+        });
     }
 
     private static String resolveLanguageLocked(String[] loadedLanguages, String requestedLang) {

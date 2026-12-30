@@ -1124,6 +1124,13 @@ public final class VoiceRuntime {
         final InputMethodService activeIms = sImsRef.get();
         if (activeIms != null) {
             VoiceDictationOverlay.show(activeIms, streamMode, localStreamSupported, directEditorInsert, pushToTalk);
+            if (VoiceSettings.PROVIDER_TINYASR.equals(provider)
+                    && (VoiceSettings.isTinyAsrAutoVoice(ctx) || VoiceSettings.isTinyAsrAutoLayout(ctx))) {
+                String mismatchHint = TinyAsrModelManager.buildLayoutMismatchHint(ctx);
+                if (mismatchHint != null) {
+                    VoiceDictationOverlay.setStatus(activeIms, mismatchHint);
+                }
+            }
         } else {
             toast(ctx, "Слушаю… (нажмите ещё раз для вставки)");
         }
@@ -1235,9 +1242,9 @@ public final class VoiceRuntime {
                     releaseRecorder(recorder);
                     recorder = null;
                     if (totalSamples >= SAMPLE_RATE / 5) {
-                        final float[] pausePcm = flattenPcm(chunks, totalSamples);
+                        final List<short[]> pauseChunks = new ArrayList<>(chunks);
+                        final int pauseTotalSamples = totalSamples;
                         final float pausePeakAbs = speechGate.getSessionPeakAbs();
-                        StreamSpeechGate.applyGainInPlace(pausePcm, pausePeakAbs, maxMicGain, minGainPeak, targetMicPeak);
                         final int pushedBeforePause = tinyPushedSamples;
                         final int pauseEpoch = sChunkEpoch.incrementAndGet();
                         chunks.clear();
@@ -1266,20 +1273,26 @@ public final class VoiceRuntime {
                                     TinyAsrNative.LiveSession session = sWorkerTinySessionId == sessionId ? sWorkerTinySession : null;
                                     if (session != null) {
                                         try {
-                                            int rem = pausePcm.length - pushedBeforePause;
-                                            if (rem > 0) {
-                                                session.push(pausePcm, pushedBeforePause, rem);
+                                            if (pauseTotalSamples > pushedBeforePause) {
+                                                float[] tail = flattenPcmRange(pauseChunks, pushedBeforePause, pauseTotalSamples);
+                                                StreamSpeechGate.applyGainInPlace(tail, pausePeakAbs, maxMicGain, minGainPeak, targetMicPeak);
+                                                session.push(tail, 0, tail.length);
                                             }
                                             rawText = session.finish();
                                         } finally {
                                             sWorkerTinySession = null;
                                             sWorkerTinySessionId = -1L;
                                             sWorkerTinySessionLang = null;
+                                            sWorkerTinySessionAsrPath = null;
                                         }
                                     } else {
+                                        float[] pausePcm = flattenPcm(pauseChunks, pauseTotalSamples);
+                                        StreamSpeechGate.applyGainInPlace(pausePcm, pausePeakAbs, maxMicGain, minGainPeak, targetMicPeak);
                                         rawText = transcribeWithTinyAsrLocal(ctx, pausePcm);
                                     }
                                 } else if (localStreamEnabled) {
+                                    float[] pausePcm = flattenPcm(pauseChunks, pauseTotalSamples);
+                                    StreamSpeechGate.applyGainInPlace(pausePcm, pausePeakAbs, maxMicGain, minGainPeak, targetMicPeak);
                                     StreamingTranscriptBuffer streamBuf = getOrCreateStreamBuffer(sessionId);
                                     rawText = streamBuf.decodeFull(
                                             pausePcm,
@@ -1288,6 +1301,8 @@ public final class VoiceRuntime {
                                             null);
                                     clearStreamBuffer(sessionId);
                                 } else {
+                                    float[] pausePcm = flattenPcm(pauseChunks, pauseTotalSamples);
+                                    StreamSpeechGate.applyGainInPlace(pausePcm, pausePeakAbs, maxMicGain, minGainPeak, targetMicPeak);
                                     rawText = transcribeWithConfiguredProvider(ctx, pausePcm);
                                 }
                                 String flushed = deduplicatePhrase(rawText);
@@ -1478,6 +1493,10 @@ public final class VoiceRuntime {
                             }
                         });
                     }
+                } else if (read < 0) {
+                    Log.w(TAG, "[s=" + sessionId + "] AudioRecord read error=" + read + " — stopping gracefully");
+                    sStopReason = "audio_interrupted";
+                    break;
                 } else {
                     lastTickAt = now;
                 }
@@ -1504,11 +1523,15 @@ public final class VoiceRuntime {
             Log.i(TAG, "[s=" + sessionId + "] aborted reason=" + stopReason
                     + " discard=" + sDiscard.get() + " dur=" + formatSec(totalSamples)
                     + "s peakRms=" + Math.round(sessionPeakRms));
+            final String rescuedPartial = buildModalDisplayText().trim();
             WORKER.execute(() -> {
                 if (localStreamEnabled && isTinyAsr) {
                     closeTinySession(sessionId);
                 }
                 if (!sDiscard.get() && sSessionSeq.get() == sessionId) {
+                    if (!rescuedPartial.isEmpty() && "window_hidden".equals(stopReason)) {
+                        VoiceSettings.addHistoryEntry(ctx, rescuedPartial);
+                    }
                     if (directEditorInsert) {
                         MAIN.post(() -> {
                             if (sSessionCommittedChars.get() > 0 || sActiveComposingLen.get() > 0) {
@@ -1532,9 +1555,9 @@ public final class VoiceRuntime {
         }
 
         final int pushedBeforeFinish = tinyPushedSamples;
-        final float[] finalPcm = flattenPcm(chunks, totalSamples);
-        final float appliedFinalGain = StreamSpeechGate.applyGainInPlace(
-                finalPcm, speechGate.getSessionPeakAbs(), maxMicGain, minGainPeak, targetMicPeak);
+        final List<short[]> finalChunks = chunks;
+        final int finalTotalSamples = totalSamples;
+        final float finalPeakAbs = speechGate.getSessionPeakAbs();
         WORKER.execute(() -> {
             try {
                 if (sDiscard.get() || sSessionSeq.get() != sessionId) {
@@ -1544,24 +1567,34 @@ public final class VoiceRuntime {
                 long t0 = System.currentTimeMillis();
                 String rawText;
                 int chunkCount = 0;
+                float appliedFinalGain = 1.0f;
                 if (localStreamEnabled && isTinyAsr) {
                     TinyAsrNative.LiveSession session = sWorkerTinySessionId == sessionId ? sWorkerTinySession : null;
                     if (session != null) {
                         try {
-                            int remaining = finalPcm.length - pushedBeforeFinish;
-                            if (remaining > 0) {
-                                session.push(finalPcm, pushedBeforeFinish, remaining);
+                            if (finalTotalSamples > pushedBeforeFinish) {
+                                float[] tail = flattenPcmRange(finalChunks, pushedBeforeFinish, finalTotalSamples);
+                                appliedFinalGain = StreamSpeechGate.applyGainInPlace(
+                                        tail, finalPeakAbs, maxMicGain, minGainPeak, targetMicPeak);
+                                session.push(tail, 0, tail.length);
                             }
                             rawText = session.finish();
                         } finally {
                             sWorkerTinySession = null;
                             sWorkerTinySessionId = -1L;
                             sWorkerTinySessionLang = null;
+                            sWorkerTinySessionAsrPath = null;
                         }
                     } else {
+                        float[] finalPcm = flattenPcm(finalChunks, finalTotalSamples);
+                        appliedFinalGain = StreamSpeechGate.applyGainInPlace(
+                                finalPcm, finalPeakAbs, maxMicGain, minGainPeak, targetMicPeak);
                         rawText = transcribeWithTinyAsrLocal(ctx, finalPcm);
                     }
                 } else if (localStreamEnabled) {
+                    float[] finalPcm = flattenPcm(finalChunks, finalTotalSamples);
+                    appliedFinalGain = StreamSpeechGate.applyGainInPlace(
+                            finalPcm, finalPeakAbs, maxMicGain, minGainPeak, targetMicPeak);
                     StreamingTranscriptBuffer streamBuf = getOrCreateStreamBuffer(sessionId);
                     rawText = streamBuf.decodeFull(
                             finalPcm,
@@ -1576,13 +1609,16 @@ public final class VoiceRuntime {
                     chunkCount = streamBuf.getChunkCount();
                     clearStreamBuffer(sessionId);
                 } else {
+                    float[] finalPcm = flattenPcm(finalChunks, finalTotalSamples);
+                    appliedFinalGain = StreamSpeechGate.applyGainInPlace(
+                            finalPcm, finalPeakAbs, maxMicGain, minGainPeak, targetMicPeak);
                     rawText = transcribeWithConfiguredProvider(ctx, finalPcm);
                 }
                 String text = deduplicatePhrase(rawText);
                 long ms = System.currentTimeMillis() - t0;
                 Log.i(TAG, "[s=" + sessionId + "] final mode=" + (localStreamEnabled ? "stream" : "modal")
                         + " reason=" + stopReason
-                        + " dur=" + formatSec(finalPcm.length) + "s"
+                        + " dur=" + formatSec(finalTotalSamples) + "s"
                         + " peakRms=" + Math.round(sessionPeakRms) + " sens=" + micSensitivity + " gain=" + String.format(java.util.Locale.US, "%.1fx", appliedFinalGain)
                         + " chunks=" + chunkCount
                         + " rawChars=" + (rawText == null ? 0 : rawText.length())
